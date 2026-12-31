@@ -19,8 +19,6 @@ jobs:
     concurrency:
       group: demo-bot
       cancel-in-progress: false
-    outputs:
-      again: ${{ steps.bot.outputs.again }}
     steps:
       - uses: actions/checkout@v4
       - name: Load the demo accounts
@@ -30,8 +28,7 @@ jobs:
           if git ls-remote --exit-code "$URL" refs/heads/data >/dev/null; then git clone -q --depth 1 -b data "$URL" old; mkdir data; cp old/*.json data/; rm -rf old
           elif [ $? -eq 2 ]; then echo "First run"; else echo "Could not reach saved data"; exit 1; fi
       - run: node tools/selfcheck.mjs
-      - id: bot
-        run: node bot/run.mjs
+      - run: node bot/run.mjs
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - name: Save the demo accounts
@@ -40,18 +37,22 @@ jobs:
           git -c user.name=bot -c user.email=bot@users.noreply.github.com commit -qm "Demo accounts"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" data
   # GitHub's own timer proved unreliable, so each visit starts the next one.
-  # Only one of these waits at a time. It stops when the bot is off with nothing open.
+  # Only one of these waits at a time. It keeps listening while the bot is off, so Start always works.
   next:
     needs: visit
-    if: ${{ !cancelled() && needs.visit.result != 'skipped' && needs.visit.outputs.again != 'no' }}
+    if: ${{ !cancelled() && needs.visit.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       actions: write
+      contents: read
     concurrency:
       group: demo-bot-timer
       cancel-in-progress: true
     steps:
-      - run: sleep 830 && gh workflow run bot.yml --repo "$GITHUB_REPOSITORY" --ref main
+      - uses: actions/checkout@v4
+      - run: git clone -q --depth 1 -b data "https://github.com/$GITHUB_REPOSITORY" saved || true
+      - run: node bot/listen.mjs saved/state.json 830 || sleep 600
+      - run: gh workflow run bot.yml --repo "$GITHUB_REPOSITORY" --ref main
         env:
           GH_TOKEN: ${{ github.token }}

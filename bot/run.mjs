@@ -1,6 +1,7 @@
 // One visit of the demo bot: read settings, manage open trades, look for new ones, save. Practice money only.
-import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import * as E from '../docs/engine.js';
+import { open, waiting, keyId, goodKey } from './inbox.mjs';
 const DIR = process.env.DATA_DIR || 'data', NOW = Date.now(), REPO = process.env.GITHUB_REPOSITORY, TOKEN = process.env.GITHUB_TOKEN;
 export const COINS = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT', 'DOGEUSDT', 'ADAUSDT', 'LINKUSDT', 'AVAXUSDT', 'SPX'];
 const DEF = { on: true, balance: 100, lev: 5, risk: 1, tf: '1h', strats: ['swing', 'ict', 'trend', 'all'], syms: ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT'] };
@@ -17,12 +18,18 @@ const st = read('state.json', { v: 1, settings: DEF, accounts: {}, seen: {}, sig
 st.settings = clean(st.settings); st.errors = []; st.log ??= []; st.scan = {}; const note = (m, kind = '') => { st.log.unshift({ t: NOW, m, kind }); log(m); };
 const fresh = () => { st.accounts = {}; st.seen = {}; st.signals = []; st.started = NOW; };
 
-// Settings arrive from the app as a GitHub issue. Only the repo owner's own issues count.
+st.keys ??= []; st.cmdAt ??= 0;
+const apply = s => { const n = clean(s, st.settings), money = n.balance !== st.settings.balance; st.settings = n; if (s.reset === true || money) fresh(); return `Done. Bot is ${n.on ? 'ON' : 'OFF'}: $${n.balance} demo, ${n.lev}x, ${n.risk}% risk, ${n.tf} chart.`; };
+// Buttons pressed in the app
+try { const got = []; for (const m of await waiting()) { const x = await open(m, st.keys, st.cmdAt); if (x) got.push(x); }
+  for (const x of got.sort((a, b) => a.at - b.at)) { if (!st.keys.length) st.keys.push(x.id); if (!st.keys.includes(x.id) || x.at <= st.cmdAt) continue; st.cmdAt = x.at; note(apply(x.settings), 'set'); }
+} catch (e) { st.errors.push('Buttons: ' + e.message); }
+// Backup: settings can also arrive as a GitHub issue. Only the repo owner's own issues count.
 if (TOKEN && REPO) try {
   const owner = REPO.split('/')[0], H = { Authorization: `Bearer ${TOKEN}`, Accept: 'application/vnd.github+json' };
   const list = (await get(`https://api.github.com/repos/${REPO}/issues?state=open&creator=${owner}&sort=created&direction=asc&per_page=50`, H)).filter(i => i.title.startsWith('Bot settings') && !i.pull_request && i.user.login === owner);
   for (const i of list) {
-    let msg; try { const m = i.body.match(/\{[\s\S]*\}/), s = JSON.parse(m[0]), n = clean(s, st.settings), money = n.balance !== st.settings.balance; st.settings = n; if (s.reset === true || money) fresh(); msg = `Done. Bot is ${n.on ? 'ON' : 'OFF'}: $${n.balance} demo, ${n.lev}x, ${n.risk}% risk, ${n.tf} chart.`; } catch { msg = 'These settings could not be read, so nothing changed.'; }
+    let msg; try { const s = JSON.parse(i.body.match(/\{[\s\S]*\}/)[0]); if (goodKey(s.key)) st.keys = [...st.keys.filter(k => k !== keyId(s.key)), keyId(s.key)].slice(-5); msg = apply(s); } catch { msg = 'These settings could not be read, so nothing changed.'; }
     note(msg, 'set'); for (const [p, m, b] of [['/comments', 'POST', { body: msg }], ['', 'PATCH', { state: 'closed' }]]) await fetch(`https://api.github.com/repos/${REPO}/issues/${i.number}${p}`, { method: m, headers: H, body: JSON.stringify(b) });
   }
 } catch (e) { st.errors.push('Settings: ' + e.message); }
@@ -55,6 +62,5 @@ for (const a of Object.values(st.accounts)) { a.curve.push([NOW, +E.equity(a, px
 const nS = Object.keys(st.scan).length; if (!found) note(S.on ? `Checked ${nS} markets on the ${S.tf} chart. No setup yet.` : 'Visited. The bot is off, so no new trades.', 'look');
 st.log = st.log.slice(0, 80); st.signals = st.signals.slice(0, 100); st.px = px; st.at = NOW; mkdirSync(DIR, { recursive: true });
 writeFileSync(`${DIR}/state.json`, JSON.stringify(st)); if (spx) writeFileSync(`${DIR}/spx.json`, JSON.stringify(spx));
-if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `again=${S.on || Object.values(st.accounts).some(a => a.pos.length) ? 'yes' : 'no'}\n`);
 log('Saved.', Object.entries(st.accounts).map(([k, a]) => `${k} $${E.equity(a, px).toFixed(2)} (${a.pos.length} open)`).join(', '), st.errors);
 if (Object.keys(px).length === 0) process.exit(1);
