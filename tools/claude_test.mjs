@@ -11,7 +11,7 @@ export function world(dir, coins, stocks = STOCKS) {
 }
 export function run(W, from, to, o = {}) {
   const acc = E.newAccount(o.cash || 100, from), step = (o.every || 24) * 36e5, scale = o.scale || 1, L = { ...X.LIMITS, ...o.limits }, days = [], px = {}; let mood = null, last = 0;
-  const open = (sym, coin, g, price, t) => { if (o.skip?.includes(g.play) || acc.pos.length >= L.maxPos || acc.pos.some(p => p.sym === sym)) return; const heat = acc.pos.reduce((q, p) => q + Math.max(0, (p.entry - p.stop) * p.d) * p.qty, 0) / acc.cash * 100, risk = Math.min(g.risk * scale, L.heat * scale - heat); if (risk < g.risk * scale * .35) return; const p = E.openPos(acc, sym, g, price, t, { lev: o.lev || 10, risk, autoLev: true }); if (p) { p.play = g.play; p.coin = coin; } };
+  const open = (sym, coin, g, price, t) => { if (o.skip?.includes(g.play) || acc.pos.length >= L.maxPos || acc.pos.some(p => p.sym === sym)) return; const heat = acc.pos.reduce((q, p) => q + Math.max(0, (p.entry - p.stop) * p.d) * p.qty, 0) / acc.cash * 100, risk = Math.min(g.risk * scale, L.heat * scale - heat); if (risk < g.risk * scale * .35) return; const p = E.openPos(acc, sym, g, price, t, { lev: o.lev || 10, risk, autoLev: true, minM: acc.start * E.RULES.minMargin }); if (p) { p.play = g.play; p.coin = coin; } };
   const done = (p, r) => { r.play = p.play; };
   for (let t = Math.ceil(from / H4) * H4; t <= to; t += H4) {
     for (const p of [...acc.pos]) { const P = W.coin[p.coin] || W.stock[p.coin], i = P.ix.get(t); if (i === undefined) continue; const k = P.c[i]; if (k[0] < p.t) continue; px[p.sym] = k[4]; const r = E.checkExit(acc, p, k, t); if (r) done(p, r); }
@@ -36,7 +36,7 @@ export function report(R, label = '') {
   const by = {}; for (const t of T) { const b = by[t.play] ??= { n: 0, w: 0, p: 0 }; b.n++; b.w += t.pnl > 0; b.p += t.pnl; } const yr = {}; for (const [t, e] of R.days) yr[new Date(t - 1).getUTCFullYear()] = e; let prev = R.acc.start; const ys = Object.entries(yr).map(([y, e]) => { const s = `${y}:${((e / prev - 1) * 100).toFixed(0)}%`; prev = e; return s; }).join(' ');
   return { label, end: v.at(-1), dd, sharpe: m / sd * Math.sqrt(365), n: T.length, win: T.filter(t => t.pnl > 0).length / T.length, text: `${label.padEnd(26)} $${v.at(-1).toFixed(0).padStart(5)} dd${(dd * 100).toFixed(0).padStart(3)}% sharpe ${(m / sd * Math.sqrt(365)).toFixed(2)} n${T.length} win${(T.filter(t => t.pnl > 0).length / T.length * 100).toFixed(0)}% liq${T.filter(t => t.how === 'Liquidated').length} | ${ys} | ${Object.entries(by).map(([k, b]) => `${k} n${b.n} w${(b.w / b.n * 100).toFixed(0)}% $${b.p.toFixed(0)}`).join(', ')}` };
 }
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const W = world(process.argv[2]), d = x => Date.parse(x), PR = [['18-20', '2018-06-01', '2021-01-01'], ['21-23', '2021-01-01', '2024-01-01'], ['24-25', '2024-01-01', '2026-01-01']];
   for (const [l, o] of [['12h', {}], ['24h', { every: 24 }], ['strength only', { skip: ['leader', 'dip', 'weak'] }], ['strength+leader', { skip: ['dip', 'weak'] }], ['no weak', { skip: ['weak'] }], ['no dip', { skip: ['dip'] }], ['12h x1.3', { scale: 1.3 }]]) for (const [n, a, b] of PR) console.log(report(run(W, d(a), d(b), o), `${l} ${n}`).text);
 }
