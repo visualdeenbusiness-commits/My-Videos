@@ -1,0 +1,27 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0d1217"><title>TradeLab Demo</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%2314202b'/><path d='M7 21l6-7 5 4 7-9' stroke='%2362b6ff' stroke-width='3' fill='none' stroke-linecap='round'/></svg>">
+<style>
+:root{--bg:#0d1217;--pan:#141b22;--pan2:#1c252e;--ln:#26313c;--tx:#e8eef4;--mu:#8c9aa8;--up:#2ebd85;--dn:#f6465d;--ac:#62b6ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.45 system-ui,-apple-system,Roboto,sans-serif;font-variant-numeric:tabular-nums;-webkit-tap-highlight-color:transparent}
+#app{max-width:600px;margin:auto;padding:0 14px calc(82px + env(safe-area-inset-bottom))}
+header{display:flex;align-items:center;gap:8px;padding:14px 0 8px}header b{font-size:18px}.tag{font-size:12px;color:var(--ac);border:1px solid #2b4860;border-radius:5px;padding:1px 7px}#net{margin-left:auto;font-size:12px;color:var(--mu)}
+nav{position:fixed;bottom:0;left:0;right:0;background:#10161c;border-top:1px solid var(--ln);display:flex;justify-content:center;padding-bottom:env(safe-area-inset-bottom);z-index:9}
+nav button{flex:1;max-width:120px;background:none;border:0;color:var(--mu);font:12px inherit;font-size:12px;padding:9px 0 10px;display:grid;justify-items:center;gap:3px}nav button.on{color:var(--tx)}nav button.on svg{stroke:var(--ac)}nav svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+button,input,select{font:inherit;color:inherit}button{cursor:pointer}:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.row{display:flex;align-items:center;gap:10px}.sp{justify-content:space-between}.mu{color:var(--mu)}.sm{font-size:13px}.up{color:var(--up)}.dn{color:var(--dn)}.big{font-size:30px;font-weight:650;letter-spacing:-.5px}
+h2{font-size:16px;margin:22px 0 8px}p{margin:6px 0}
+.coin{width:100%;background:none;border:0;border-bottom:1px solid var(--ln);display:grid;grid-template-columns:1fr auto 84px;gap:12px;align-items:center;padding:12px 0;text-align:left}.coin .p{text-align:right}.chg{background:var(--up);color:#06150f;border-radius:6px;text-align:center;padding:6px 0;font-weight:600}.chg.neg{background:var(--dn);color:#1f0307}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}.chips button{background:var(--pan2);border:1px solid transparent;border-radius:7px;padding:7px 12px;color:var(--mu);font-size:14px}.chips button.on{color:var(--tx);border-color:var(--ac)}
+.pan{background:var(--pan);border-radius:12px;padding:14px;margin:10px 0}.pan+.pan{margin-top:10px}
+#ch{position:relative;height:330px;margin:6px -14px}#ch canvas.ov{position:absolute;inset:0;pointer-events:none;z-index:3}
+.grid6{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}.grid6 button{background:var(--pan2);border:1px solid transparent;border-radius:8px;padding:8px 0;font-size:12px;color:var(--mu)}.grid6 button b{display:block;font-size:15px}.grid6 button.on{border-color:var(--ac)}
+.kv{display:grid;grid-template-columns:1fr auto;gap:5px 12px;font-size:14px;margin:8px 0}.kv span:nth-child(odd){color:var(--mu)}
+.part{display:grid;grid-template-columns:92px 1fr 34px;gap:10px;font-size:13px;padding:7px 0;border-top:1px solid var(--ln)}.part span:last-child{text-align:right;font-weight:600}
+label{display:block;font-size:13px;color:var(--mu);margin:12px 0 5px}input[type=number],select{width:100%;background:var(--pan2);border:1px solid var(--ln);border-radius:8px;padding:11px 12px;font-size:16px}input[type=range]{width:100%;accent-color:var(--ac)}
+.btn{width:100%;border:0;border-radius:9px;padding:13px;font-weight:650;background:var(--ac);color:#06131f}.btn.g{background:var(--up);color:#06150f}.btn.r{background:var(--dn);color:#1f0307}.btn.q{background:var(--pan2);color:var(--tx)}.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.mini{background:var(--pan2);border:0;border-radius:7px;padding:7px 12px;font-size:13px}.race{width:100%;text-align:left;background:var(--pan);border:1px solid transparent;border-radius:12px;padding:12px 14px;margin:0 0 8px;display:grid;grid-template-columns:1fr auto;gap:2px 10px}.race.on{border-color:var(--ac)}.race .r{text-align:right}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:7px 4px;text-align:right;border-bottom:1px solid var(--ln);font-weight:400}th{color:var(--mu)}td:first-child,th:first-child{text-align:left}
+#toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);background:#2a3743;border-radius:9px;padding:11px 16px;font-size:14px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:20;width:max-content;max-width:88vw}#toast.on{opacity:1}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body><div id="app"><header><b>TradeLab</b><span class="tag">Demo money</span><span id="net">Connecting…</span></header><main id="v"></main></div>
+<nav id="nav"></nav><div id="toast" role="status"></div><script src="charts.js"></script><script type="module" src="app.js"></script></body></html>
