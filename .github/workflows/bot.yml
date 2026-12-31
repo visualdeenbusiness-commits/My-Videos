@@ -11,14 +11,16 @@ on:
 permissions:
   contents: write
   issues: write
-concurrency:
-  group: demo-bot
-  cancel-in-progress: false
 jobs:
   visit:
     if: github.event_name != 'issues' || github.event.issue.user.login == github.repository_owner
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency:
+      group: demo-bot
+      cancel-in-progress: false
+    outputs:
+      again: ${{ steps.bot.outputs.again }}
     steps:
       - uses: actions/checkout@v4
       - name: Load the demo accounts
@@ -28,7 +30,8 @@ jobs:
           if git ls-remote --exit-code "$URL" refs/heads/data >/dev/null; then git clone -q --depth 1 -b data "$URL" old; mkdir data; cp old/*.json data/; rm -rf old
           elif [ $? -eq 2 ]; then echo "First run"; else echo "Could not reach saved data"; exit 1; fi
       - run: node tools/selfcheck.mjs
-      - run: node bot/run.mjs
+      - id: bot
+        run: node bot/run.mjs
         env:
           GITHUB_TOKEN: ${{ github.token }}
       - name: Save the demo accounts
@@ -36,3 +39,19 @@ jobs:
           cd data && git init -q -b data && git add *.json
           git -c user.name=bot -c user.email=bot@users.noreply.github.com commit -qm "Demo accounts"
           git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" data
+  # GitHub's own timer proved unreliable, so each visit starts the next one.
+  # Only one of these waits at a time. It stops when the bot is off with nothing open.
+  next:
+    needs: visit
+    if: ${{ !cancelled() && needs.visit.result != 'skipped' && needs.visit.outputs.again != 'no' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: write
+    concurrency:
+      group: demo-bot-timer
+      cancel-in-progress: true
+    steps:
+      - run: sleep 830 && gh workflow run bot.yml --repo "$GITHUB_REPOSITORY" --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}

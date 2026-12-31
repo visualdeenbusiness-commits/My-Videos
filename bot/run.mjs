@@ -1,5 +1,5 @@
 // One visit of the demo bot: read settings, manage open trades, look for new ones, save. Practice money only.
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync } from 'node:fs';
 import * as E from '../docs/engine.js';
 const DIR = process.env.DATA_DIR || 'data', NOW = Date.now(), REPO = process.env.GITHUB_REPOSITORY, TOKEN = process.env.GITHUB_TOKEN;
 export const COINS = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT', 'DOGEUSDT', 'ADAUSDT', 'LINKUSDT', 'AVAXUSDT', 'SPX'];
@@ -55,5 +55,6 @@ for (const a of Object.values(st.accounts)) { a.curve.push([NOW, +E.equity(a, px
 const nS = Object.keys(st.scan).length; if (!found) note(S.on ? `Checked ${nS} markets on the ${S.tf} chart. No setup yet.` : 'Visited. The bot is off, so no new trades.', 'look');
 st.log = st.log.slice(0, 80); st.signals = st.signals.slice(0, 100); st.px = px; st.at = NOW; mkdirSync(DIR, { recursive: true });
 writeFileSync(`${DIR}/state.json`, JSON.stringify(st)); if (spx) writeFileSync(`${DIR}/spx.json`, JSON.stringify(spx));
+if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `again=${S.on || Object.values(st.accounts).some(a => a.pos.length) ? 'yes' : 'no'}\n`);
 log('Saved.', Object.entries(st.accounts).map(([k, a]) => `${k} $${E.equity(a, px).toFixed(2)} (${a.pos.length} open)`).join(', '), st.errors);
 if (Object.keys(px).length === 0) process.exit(1);
