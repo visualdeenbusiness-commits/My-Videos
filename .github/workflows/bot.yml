@@ -1,0 +1,38 @@
+name: Demo bot
+on:
+  schedule:
+    - cron: '3-58/5 * * * *'
+  issues:
+    types: [opened]
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['bot/**', 'docs/engine.js', '.github/workflows/bot.yml']
+permissions:
+  contents: write
+  issues: write
+concurrency:
+  group: demo-bot
+  cancel-in-progress: false
+jobs:
+  visit:
+    if: github.event_name != 'issues' || github.event.issue.user.login == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Load the demo accounts
+        env:
+          URL: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}
+        run: |
+          if git ls-remote --exit-code "$URL" refs/heads/data >/dev/null; then git clone -q --depth 1 -b data "$URL" old; mkdir data; cp old/*.json data/; rm -rf old
+          elif [ $? -eq 2 ]; then echo "First run"; else echo "Could not reach saved data"; exit 1; fi
+      - run: node tools/selfcheck.mjs
+      - run: node bot/run.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Save the demo accounts
+        run: |
+          cd data && git init -q -b data && git add *.json
+          git -c user.name=bot -c user.email=bot@users.noreply.github.com commit -qm "Demo accounts"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" data
