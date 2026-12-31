@@ -1,4 +1,4 @@
-import * as E from './engine.js'; import { MARKETS, M, GROUPS, HL, isHL, rows, hlRows, hlAsk } from './markets.js';
+import * as E from './engine.js?v=21'; import { MARKETS, M, GROUPS, HL, isHL, rows, hlRows, hlAsk } from './markets.js?v=21';
 const REPO = 'visualdeenbusiness-commits/My-Videos', RAW = `https://raw.githubusercontent.com/${REPO}/data/`;
 const SY = MARKETS.map(m => m.s), LIVE = SY.filter(s => !isHL(s)), TFS = Object.keys(E.TF), $ = s => document.querySelector(s), v = $('#v');
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -118,7 +118,7 @@ const facts = x => x.state === 'open' ? cellG([['Size', usd(x.qty * x.entry)], [
   : cellG([['Size', usd(x.qty * x.entry)], ['Margin', usd(x.margin)], ['Leverage', x.lev + 'x'], ['Entry', fp(x.entry)], ['Exit', fp(x.exit)], ['Stop loss', x.stop != null ? fp(x.stop) : '–'], ['Opened', when(x.t)], ['Closed', when(x.close)], x.tg && ['Targets hit', `${x.hit || 0} of ${x.tg.length}`]]) + `<span class="sm mu" style="display:block;margin-top:9px">Why it closed: ${reason(x).replace(/^./, c => c.toLowerCase())}</span>`;
 // The whole card opens the chart. Your own trades also carry a close button under it.
 const card = (x, btn = '') => `<div class="pos"><button class="tap" data-open="${esc(x.id)}">${head(x)}${money(x)}${bar(x)}${facts(x)}<span class="see">See the chart ›</span></button>${btn}</div>`;
-const sigRow = x => `<div class="pos"><button class="tap" data-open="${esc(x.id)}">${head(x)}<span class="row sp sm" style="margin:7px 0 9px"><span>${x.state === 'open' ? `<b class="st">Open</b> <b data-pnl="${x.tag}">–</b>` : x.state === 'skip' ? `<span class="mu">Not taken: ${esc(x.res.toLowerCase())}</span>` : `<b class="${cl(x.pnl)}">${stName(x)}</b> ${ut(x.pnl)}`}</span><span class="mu">${when(x.t)}</span></span>${cellG([['Entry', fp(x.entry)], ['Stop loss', fp(x.s0 ?? x.stop)], x.state === 'skip' ? null : x.state === 'open' ? ['Price now', `<em data-px="${x.sym}">–</em>`] : ['Exit', fp(x.exit)]])}${bar(x)}</button></div>`;
+const sigRow = x => `<div class="pos"><button class="tap" data-open="${esc(x.id)}">${head(x)}<span class="row sp sm" style="margin:7px 0 9px"><span>${x.state === 'open' ? `<b class="st">Open</b> <b data-pnl="${x.tag}">–</b>` : x.state === 'skip' ? `<span class="mu">Not taken: ${esc(x.res.toLowerCase())}</span>` : `<b class="${cl(x.pnl)}">${stName(x)}</b> ${ut(x.pnl)}`}</span><span class="mu">${when(x.t)}</span></span>${cellG([['Entry', fp(x.entry)], x.state === 'open' && moved(x) ? ['Stop now', `<span class="or">${fp(x.stop)}</span>`] : ['Stop loss', fp(x.s0 ?? x.stop)], x.state === 'skip' ? null : x.state === 'open' ? ['Price now', `<em data-px="${x.sym}">–</em>`] : ['Exit', fp(x.exit)]])}${bar(x)}</button></div>`;
 const chips = (key, cur, list) => `<div class="chips">${list.map(([k, t]) => `<button data-${key}="${k}" class="${cur === k ? 'on' : ''}">${t}</button>`).join('')}</div>`, STR = () => Object.keys(E.STRATEGIES).filter(k => bot?.accounts[k]);
 const moreBtn = n => n > more ? `<button class="btn q" data-act="more">Show more</button>` : '';
 function signals() {
@@ -133,8 +133,9 @@ const HOWTO = { ict: 1, trend: 1, all: 1 };
 function stopText(x) {
   if (x.k === 'claude') return 'Claude closes this trade when its reason is gone, not at a fixed target. The targets show how far it has come. The stop loss is there for safety.';
   if (x.k === 'me') return moved(x) ? 'The stop has moved.' : 'You set this trade yourself.';
-  const plan = HOWTO[x.k] ? 'At target 1 the stop moves to the entry, so the trade can no longer lose. Then it follows the price. Above target 4 it keeps running until the price turns.' : 'The stop follows the price from the start. Above target 4 the trade keeps running until the price turns.';
-  if (x.state !== 'open') return plan; const g = (x.stop - x.entry) * x.d; return moved(x) ? `<b class="up">The trailing stop is on.</b> ${g > x.entry * .002 ? 'It now protects a profit.' : g >= 0 ? 'It is at the entry, so this trade can no longer lose.' : 'It has already cut the possible loss.'} ${plan}` : `<b>The trailing stop has not started yet.</b> ${plan}`;
+  const start = HOWTO[x.k] ? 'At target 1 the stop moves to the entry, which protects the trade. Then it follows the price.' : 'The stop follows the price from the start.', run = 'There is no limit at target 4: the trade keeps running until the price turns back to the stop.';
+  if (x.state !== 'open') return `${start} ${run}`; if (!moved(x)) return `<b>The trailing stop has not moved yet.</b> ${start} ${run}`;
+  const g = (x.stop - x.entry) * x.d; return `<b class="up">The trailing stop is on.</b> ${g > x.entry * .002 ? 'It already protects a profit.' : g >= 0 ? 'It is at the entry, which protects this trade.' : 'It has already made the possible loss smaller.'} It keeps following the price. ${run}`;
 }
 function setup() {
   const x = items().find(q => q.id === sid), bk = '<button class="mini" data-act="back">‹ Back</button>'; if (!x) { v.innerHTML = `${bk}<p class="mu">${bot ? 'This trade is no longer in the list.' : botErr || 'Loading…'}</p>`; return; }
@@ -169,7 +170,7 @@ function drawSetup(x, c, ms, f, soft) {
   const near = []; for (const k of c) if (!near.length || k[0] > near.at(-1)[0]) near.push(k); ser.setData(near.map(k => ({ time: X(k[0]), open: k[1], high: k[2], low: k[3], close: k[4] }))); c = near; if (!x.close) cur = { s: x.sym, k: [...c.at(-1)], X, ms, re: () => { }, n: c.length };
   // position on the time axis for any moment, also between candles and after the last one
   const at = t => { let l = 0, r = c.length - 1; while (l < r) { const m = (l + r + 1) >> 1; if (c[m][0] <= t) l = m; else r = m - 1; } return l + (t - c[l][0]) / ms - .5; }, i0 = Math.max(-1, at(x.t)), i1 = x.close ? Math.max(at(x.close), i0 + 1) : null;
-  const path = moved(x) ? [[x.t, s0], ...(x.mv || []), [x.close || Date.now(), x.stop]] : null, tag = [['Entry', x.entry, '#c9d4de'], ...tg.map((p, i) => [`Target ${i + 1}${i < (x.hit || 0) ? ' ✓' : ''}`, p, UP]), ...(moved(x) ? [[x.close ? 'Last stop' : 'Stop now', x.stop, OR]] : []), [moved(x) ? 'First stop' : 'Stop loss', s0, DN], ...Ls.map(l => [l.up > 0 ? 'Resistance' : 'Support', l.p, '#7f93a8'])];
+  const path = moved(x) ? [[x.t, s0], ...(x.mv || []), [x.close || Date.now(), x.stop]] : null, tag = [['Entry', x.entry, '#c9d4de'], ...(moved(x) ? [[x.close ? 'Last stop' : 'Stop now', x.stop, OR]] : []), ...tg.map((p, i) => [`Target ${i + 1}${i < (x.hit || 0) ? ' ✓' : ''}`, p, UP]), [moved(x) ? 'First stop' : 'Stop loss', s0, DN], ...Ls.map(l => [l.up > 0 ? 'Resistance' : 'Support', l.p, '#7f93a8'])];
   // the chart library only places whole candles, so points between two candles are worked out here
   const cx = i => { const q = chart.timeScale(), f = Math.floor(i), a = q.logicalToCoordinate(f), b = q.logicalToCoordinate(f + 1); return a == null || b == null ? null : a + (b - a) * (i - f); };
   const draw = (g, w, top) => {
@@ -179,12 +180,12 @@ function drawSetup(x, c, ms, f, soft) {
       for (const l of Ls) line(0, w, Y(l.p), 'rgba(127,147,168,.55)', [2, 4]);
       if (x.ict?.z) { const a = Math.max(0, cx(at(x.ict.z[2]) - 1) ?? 0), y1 = Y(x.ict.z[1]), y2 = Y(x.ict.z[0]); if (x0 > a) { g.fillStyle = 'rgba(98,182,255,.16)'; g.fillRect(a, y1, x0 - a, Math.max(2, y2 - y1)); } }
       if (last) rect(ye, Y(last), 'rgba(46,189,133,.13)'); rect(ye, Y(s0), 'rgba(246,70,93,.15)'); for (const p of tg) line(x0, x1, Y(p), 'rgba(46,189,133,.75)'); line(x0, x1, Y(s0), DN); line(x0, x1, ye, '#c9d4de', [], 1.5);
-      if (x1 < w) for (const [, p, col] of tag.slice(0, tg.length + 1)) line(x1, w, Y(p), col + '55', [3, 4]);
+      if (x1 < w) for (const [t, p, col] of tag) if (/Entry|Target/.test(t)) line(x1, w, Y(p), col + '55', [3, 4]);
       if (path) { g.strokeStyle = OR; g.lineWidth = 2; g.beginPath(); path.forEach(([t, p], i) => { const q = Math.max(x0, Math.min(x1, cx(at(t)))), y = Y(p); if (i) g.lineTo(q, Y(path[i - 1][1])); else g.moveTo(q, y); g.lineTo(q, y); }); if (i1 == null) g.lineTo(w, Y(x.stop)); g.stroke(); }
       return;
     }
-    g.font = '600 11px system-ui,-apple-system,Roboto,sans-serif'; g.textBaseline = 'middle'; const used = []; const text = (t, y, col, left) => { if (y == null || y < 7 || y > H - 34 || used.some(u => u[1] === !!left && Math.abs(u[0] - y) < 14)) return; used.push([y, !!left]); const tw = g.measureText(t).width, q = left ? 6 : w - tw - 6; g.fillStyle = 'rgba(13,18,23,.78)'; g.fillRect(q - 3, y - 7, tw + 6, 14); g.fillStyle = col; g.fillText(t, q, y + .5); };
-    const S = tag.filter(z => z[0] === 'Support' || z[0] === 'Resistance'); for (const [t, p, col] of tag) if (!S.some(z => z[0] === t)) text(t, Y(p), col); for (const [t, p, col] of S) text(t, Y(p), '#9fb2c5', true);
+    g.font = '600 11px system-ui,-apple-system,Roboto,sans-serif'; g.textBaseline = 'middle'; const used = []; const text = (t, y, col, left) => { if (y == null || y < 7 || y > H - 34) return; const busy = q => used.find(u => u[1] === !!left && Math.abs(u[0] - q) < 14), hit = busy(y); if (hit) { if (left) return; y = hit[0] + (y >= hit[0] ? 14 : -14); if (busy(y)) return; } used.push([y, !!left]); const tw = g.measureText(t).width, q = left ? 6 : w - tw - 6; g.fillStyle = 'rgba(13,18,23,.78)'; g.fillRect(q - 3, y - 7, tw + 6, 14); g.fillStyle = col; g.fillText(t, q, y + .5); };
+    const S = tag.filter(z => z[0] === 'Support' || z[0] === 'Resistance'); for (const [t, p, col] of tag) if (t !== 'Last stop' && !S.some(z => z[0] === t)) text(t, Y(p), col); for (const [t, p, col] of S) text(t, Y(p), '#9fb2c5', true);
     if (i1 != null && x1 < w) { const y = Y(x.exit), t = 'Exit', tw = g.measureText(t).width; g.fillStyle = x.pnl > 0 ? UP : DN; g.beginPath(); g.arc(x1, y, 5, 0, 7); g.fill(); g.strokeStyle = '#0d1217'; g.lineWidth = 1.5; g.stroke(); g.fillStyle = 'rgba(13,18,23,.78)'; g.fillRect(x1 + 8, y - 7, tw + 6, 14); g.fillStyle = '#e8eef4'; g.fillText(t, x1 + 11, y + .5); }
     if (x.ict?.z && x0 > 40) { const y1 = Y(x.ict.z[1]), a = Math.max(6, cx(at(x.ict.z[2]) - 1) ?? 6); if (a < x0 - 30) { g.fillStyle = '#8cc8ff'; g.fillText('Fair value gap', a, y1 - 8); } }
   };
