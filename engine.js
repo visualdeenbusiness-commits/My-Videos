@@ -143,12 +143,12 @@ export function openPos(acc, sym, s, price, t, o) {
   const lev = o.lev, notional = Math.min(eq * o.risk / 100 / (stopD + 2 * COST.fee), Math.min(free * .95, eq * .5) * lev); if (notional < 5) return null;
   const liq = e * (1 - d * (1 / lev - COST.maint)), fee = notional * COST.fee;
   const p = { sym, d, entry: e, qty: notional / e, margin: notional / lev, lev, stop: s.stop, target: s.target ?? null, trail: s.trail || 0, best: e, liq, t, last: t, fees: fee, why: s.why, score: s.score };
-  acc.cash -= fee; acc.pos.push(p); return p;
+  acc.cash -= fee; acc.pos.push(p); if (o.tf) p.tf = o.tf; return p;
 }
 export function closePos(acc, p, price, t, how) {
   const px = how === 'Liquidated' || how === 'Take profit' ? price : price * (1 - p.d * COST.slip); let g = (px - p.entry) * p.qty * p.d;
   const fee = p.qty * px * COST.fee, fund = p.qty * p.entry * COST.funding * (t - p.t) / 288e5; if (how === 'Liquidated') g = -p.margin; else acc.cash -= fee; acc.cash += g - fund;
-  const pnl = g - p.fees - fund - (how === 'Liquidated' ? 0 : fee); acc.pos = acc.pos.filter(q => q !== p); const tr = { sym: p.sym, d: p.d, entry: p.entry, exit: px, qty: p.qty, lev: p.lev, open: p.t, close: t, pnl, how, why: p.why, margin: p.margin }; acc.trades.push(tr); return tr;
+  const pnl = g - p.fees - fund - (how === 'Liquidated' ? 0 : fee); acc.pos = acc.pos.filter(q => q !== p); const tr = { sym: p.sym, d: p.d, entry: p.entry, exit: px, qty: p.qty, lev: p.lev, open: p.t, close: t, pnl, how, why: p.why, margin: p.margin, tf: p.tf }; acc.trades.push(tr); return tr;
 }
 // Checks one candle for an exit. If both stop and target were touched, the stop counts (the cautious choice).
 export function checkExit(acc, p, k, end) {
