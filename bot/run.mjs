@@ -14,7 +14,7 @@ const done = (c, ms) => c.filter(k => k[0] + ms <= NOW);
 
 const read = (f, d) => existsSync(`${DIR}/${f}`) ? JSON.parse(readFileSync(`${DIR}/${f}`)) : d;
 const st = read('state.json', { v: 1, settings: DEF, accounts: {}, seen: {}, signals: [], started: NOW });
-st.settings = clean(st.settings); st.errors = [];
+st.settings = clean(st.settings); st.errors = []; st.log ??= []; st.scan = {}; const note = (m, kind = '') => { st.log.unshift({ t: NOW, m, kind }); log(m); };
 const fresh = () => { st.accounts = {}; st.seen = {}; st.signals = []; st.started = NOW; };
 
 // Settings arrive from the app as a GitHub issue. Only the repo owner's own issues count.
@@ -23,7 +23,7 @@ if (TOKEN && REPO) try {
   const list = (await get(`https://api.github.com/repos/${REPO}/issues?state=open&creator=${owner}&sort=created&direction=asc&per_page=50`, H)).filter(i => i.title.startsWith('Bot settings') && !i.pull_request && i.user.login === owner);
   for (const i of list) {
     let msg; try { const m = i.body.match(/\{[\s\S]*\}/), s = JSON.parse(m[0]), n = clean(s, st.settings), money = n.balance !== st.settings.balance; st.settings = n; if (s.reset === true || money) fresh(); msg = `Done. Bot is ${n.on ? 'ON' : 'OFF'}: $${n.balance} demo, ${n.lev}x, ${n.risk}% risk, ${n.tf} chart.`; } catch { msg = 'These settings could not be read, so nothing changed.'; }
-    log(msg); for (const [p, m, b] of [['/comments', 'POST', { body: msg }], ['', 'PATCH', { state: 'closed' }]]) await fetch(`https://api.github.com/repos/${REPO}/issues/${i.number}${p}`, { method: m, headers: H, body: JSON.stringify(b) });
+    note(msg, 'set'); for (const [p, m, b] of [['/comments', 'POST', { body: msg }], ['', 'PATCH', { state: 'closed' }]]) await fetch(`https://api.github.com/repos/${REPO}/issues/${i.number}${p}`, { method: m, headers: H, body: JSON.stringify(b) });
   }
 } catch (e) { st.errors.push('Settings: ' + e.message); }
 
@@ -39,19 +39,21 @@ for (const s of need) try {
 } catch (e) { st.errors.push(`${s}: ${e.message}`); }
 
 // 1. Exits, replaying every minute since the last visit so a late visit still gets the right price
-for (const [name, a] of Object.entries(st.accounts)) for (const p of [...a.pos]) { const d = D[p.sym]; if (!d) continue; for (const k of done(d.fine, d.fms)) if (k[0] >= p.last) { const t = E.checkExit(a, p, k, k[0] + d.fms); if (t) { log(name, 'closed', t.sym, t.how, t.pnl.toFixed(2)); break; } } }
+for (const [name, a] of Object.entries(st.accounts)) for (const p of [...a.pos]) { const d = D[p.sym]; if (!d) continue; for (const k of done(d.fine, d.fms)) if (k[0] >= p.last) { const t = E.checkExit(a, p, k, k[0] + d.fms); if (t) { note(`${E.STRATEGIES[name].name} closed ${t.sym.replace('USDT', '')}: ${t.how}, ${t.pnl >= 0 ? '+' : '-'}$${Math.abs(t.pnl).toFixed(2)}`, t.pnl >= 0 ? 'up' : 'dn'); break; } } }
 
 // 2. New trades, only from candles that have just finished
+let found = 0;
 for (const s of S.syms) { const d = D[s]; if (!d) continue;
-  const c = done(d.tf, ms), P = E.prepare(c, ms), day = E.prepare(d.day, 864e5), week = E.prepare(E.resample(d.day, 6048e5), 6048e5), i = c.length - 1;
+  const c = done(d.tf, ms), P = E.prepare(c, ms), day = E.prepare(d.day, 864e5), week = E.prepare(E.resample(d.day, 6048e5), 6048e5), i = c.length - 1; st.scan[s] = E.read(P, i, day, week).score;
   for (const k of S.strats) { const g = E.signal(P, i, day, week, k), key = k + s; if (!g || st.seen[key] === g.t || NOW - g.t > ms) continue; st.seen[key] = g.t;
     const a = st.accounts[k], moved = (px[s] - g.entry) * g.d / g.risk; let res = 'Opened';
     if (!S.on) res = 'Bot is off'; else if (!d.open) res = 'Market closed'; else if (moved > .5 || moved < -.7) res = 'Price already moved'; else if (a.pos.some(p => p.sym === s)) res = 'Already in a trade'; else if (a.pos.length >= 3) res = '3 trades already open';
     else { if (g.target != null) g.target = px[s] + g.d * Math.abs(px[s] - g.stop) * 2; if (!E.openPos(a, s, g, px[s], NOW, S)) res = 'Not enough balance'; }
-    st.signals.unshift({ k, s, tf: S.tf, d: g.d, t: NOW, entry: px[s], stop: g.stop, target: g.target, score: g.score, why: g.why, res }); log(k, s, g.d > 0 ? 'LONG' : 'SHORT', res); } }
+    st.signals.unshift({ k, s, tf: S.tf, d: g.d, t: NOW, entry: px[s], stop: g.stop, target: g.target, score: g.score, why: g.why, res }); note(`${E.STRATEGIES[k].name} saw a ${g.d > 0 ? 'long' : 'short'} on ${s.replace('USDT', '')}: ${res}`, res === 'Opened' ? 'up' : ''); found++; } }
 
 for (const a of Object.values(st.accounts)) { a.curve.push([NOW, +E.equity(a, px).toFixed(4)]); if (a.curve.length > 1500) a.curve = a.curve.filter((_, i) => i % 2 === 0 || i > 1300); a.trades = a.trades.slice(-400); }
-st.signals = st.signals.slice(0, 100); st.px = px; st.at = NOW; mkdirSync(DIR, { recursive: true });
+const nS = Object.keys(st.scan).length; if (!found) note(S.on ? `Checked ${nS} markets on the ${S.tf} chart. No setup yet.` : 'Visited. The bot is off, so no new trades.', 'look');
+st.log = st.log.slice(0, 80); st.signals = st.signals.slice(0, 100); st.px = px; st.at = NOW; mkdirSync(DIR, { recursive: true });
 writeFileSync(`${DIR}/state.json`, JSON.stringify(st)); if (spx) writeFileSync(`${DIR}/spx.json`, JSON.stringify(spx));
 log('Saved.', Object.entries(st.accounts).map(([k, a]) => `${k} $${E.equity(a, px).toFixed(2)} (${a.pos.length} open)`).join(', '), st.errors);
 if (Object.keys(px).length === 0) process.exit(1);
