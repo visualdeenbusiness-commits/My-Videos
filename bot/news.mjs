@@ -6,7 +6,7 @@ const key = s => { let x = 5381; for (let i = 0; i < s.length; i++) x = (x * 33 
 
 // Reads the feeds at most every two minutes, asking each one only for what changed. Returns how many stories are new.
 export async function read(st, now) {
-  if (now < next) return 0; next = now + 2 * MIN - 5000; st.news ??= []; const got = []; let ok = 0, fresh = 0;
+  if (now < next) return 0; next = now + 2 * MIN - 5000; st.news ??= []; if (st.nv !== 1) { st.nv = 1; st.news = []; delete st.jat; } const got = []; let ok = 0, fresh = 0;
   await Promise.all(N.FEEDS.map(async d => { const m = mem[d.id] ??= {}; try {
     const r = await fetch(d.u, { headers: { 'User-Agent': UA, Accept: 'application/rss+xml, application/xml, text/xml, */*', ...(m.etag && { 'If-None-Match': m.etag }), ...(m.mod && { 'If-Modified-Since': m.mod }) }, signal: AbortSignal.timeout(12000) });
     if (r.status === 304) { ok++; return; } if (!r.ok) return; const L = N.parse(await r.text(), d, now); if (!L.length) return; ok++; m.etag = r.headers.get('etag'); m.mod = r.headers.get('last-modified'); for (const x of L) got.push({ ...x, d });
@@ -35,11 +35,15 @@ export function react(st, H, now) {
 
 // New sudden moves since the last look, for every market
 export function watchMoves(st, H, syms, now) {
-  st.jumps ??= []; const from = Math.max(st.jat ?? now - 15 * MIN, now - HOUR); let n = 0;
+  // The very first look also marks what moved the market in the last two days, without touching any trade
+  st.jumps ??= []; const first = st.jat == null, from = first ? now - 48 * HOUR : Math.max(st.jat, now - HOUR); let n = 0;
   for (const s of syms) { const h = H[s]; if (!h?.['5m']?.length || !h['1d']?.length) continue; const last = st.jumps.reduce((q, j) => j.s === s ? Math.max(q, j.t) : q, 0); for (const j of E.jumps(h['5m'], E.prepare(h['1d'], 864e5), from, now, last)) { st.jumps.unshift({ s, ...j }); n++; } }
+  if (first) for (const j of [...st.jumps].sort((a, b) => leads(a) - leads(b) || a.t - b.t)) if (now - j.t > HOUR && !j.n) { const x = story(st, j, j.t + HOUR); if (x) { j.n = x.id; moved(x, j); } }
   st.jat = now; st.jumps = st.jumps.filter(j => now - j.t < 24 * HOUR).sort((a, b) => b.t - a.t).slice(0, 80); return n;
 }
-const group = s => M[s]?.g, LEAD = { coin: ['BTCUSDT'], stock: ['SPYBUSDT', 'QQQBUSDT'] };
+const group = s => M[s]?.g, LEAD = { coin: ['BTCUSDT'], stock: ['SPYBUSDT', 'QQQBUSDT'] }, leads = j => (LEAD[group(j.s)] || []).includes(j.s) ? 0 : 1;
+// Notes on a story that it moved the market. Returns true the first time.
+const moved = (x, j) => { const v = +j.vol.toFixed(1); if (x.mv) { x.mv.v = Math.max(x.mv.v || 0, v); return false; } x.mv = { t: j.t, s: j.s, r: +(j.r * 100).toFixed(2), v }; return true; };
 const names = (x, s) => x.syms.includes(s) || (s === 'xyz:CL' && x.topic === 'world' && x.big === 3);
 // The best headline behind a sudden move, or null. A story counts when it names this market. Otherwise the leading market must have jumped the same way:
 // then its story counts, or for the leader itself any story that can move everything.
@@ -56,10 +60,10 @@ export const touches = (j, s) => s === j.s || ((LEAD[group(j.s)] || []).includes
 // closing every trade would have cost three quarters of the profit, closing only the hurt ones about a tenth. The setting `news: 'all'` closes everything.
 // Sudden stock moves made nothing on average, so a stock is traded only on its own company's news, and small.
 export function act(st, px, now, { closed, signal, note, nm }) {
-  const S = st.settings, acc = st.accounts.news, first = j => (LEAD[group(j.s)] || []).includes(j.s) ? 0 : 1; let done = 0;
-  for (const j of [...(st.jumps || [])].sort((a, b) => first(a) - first(b) || a.t - b.t)) {
+  const S = st.settings, acc = st.accounts.news; let done = 0;
+  for (const j of [...(st.jumps || [])].sort((a, b) => leads(a) - leads(b) || a.t - b.t)) {
     if (j.n || now - j.t > HOUR) continue; const x = story(st, j, now); if (!x) continue; j.n = x.id; done++; let shut = 0, opened = 0; const pct = `${j.d > 0 ? 'up' : 'down'} ${Math.abs(j.r * 100).toFixed(1)}%`;
-    if (x.mv) x.mv.v = Math.max(x.mv.v, +j.vol.toFixed(1)); else { x.mv = { t: j.t, s: j.s, r: +(j.r * 100).toFixed(2), v: +j.vol.toFixed(1) }; note(`Big news: ${x.h}. ${nm(j.s)} went ${pct} in an hour.`, 'news'); }
+    if (moved(x, j)) note(`Big news: ${x.h}. ${nm(j.s)} went ${pct} in an hour.`, 'news');
     for (const [k, a] of Object.entries(st.accounts)) if (S.news === 'all' || (k !== 'claude' && k !== 'news')) for (const p of [...a.pos]) if (px[p.sym] && p.t < j.t && touches(j, p.sym) && (S.news === 'all' || p.d !== j.d)) { const t = E.closePos(a, p, px[p.sym], now, 'Closed on news'); t.news = brief(x); closed(k, t); shut++; }
     if (acc && S.on && S.strats.includes('news') && px[j.s] && (group(j.s) === 'coin' || names(x, j.s)) && j.vol >= E.JUMP.vol && Math.log(px[j.s] / j.px) * j.d > -.3 * Math.abs(j.r)) {
       const g = E.jumpPlan(j, px[j.s]); if (g) { g.news = brief(x); g.why = [`${nm(j.s)} went ${pct} in an hour, ${j.z.toFixed(0)} times its usual move`, `Trading was ${j.vol.toFixed(0)} times heavier than normal`]; const f = N.TOPICS[x.topic], res = take(acc, { t: now, k: 'news', s: j.s, f, g }, S); if (res === 'Opened') { opened++; (x.sig ??= []).push([j.s, j.d]); } signal('news', j.s, f, g, now, res, px[j.s]); }
