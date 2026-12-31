@@ -9,3 +9,9 @@ for (const d of [1, -1]) for (const [k, how] of [[d > 0 ? [0, 100, 101, 97, 98] 
   assert.equal(t.how, how); assert.ok(Math.abs(a.cash - 100 - t.pnl) < 1e-9, 'cash and profit disagree'); assert.ok(t.pnl >= -q.margin - q.fees - .01); if (how === 'Stop loss') assert.ok(Math.abs(t.pnl + 2) < .1, 'risk per trade wrong ' + t.pnl);
 }
 console.log('OK', sig, 'signals checked', by); assert.equal(Object.keys(by).length, 4);
+// Claude's strategy: the same readings must come out when the future is cut off
+import * as X from '../docs/claude.js'; import { MARKETS } from '../docs/markets.js';
+const big = E.resample(c.concat(c.map((k, i) => [k[0] + 3000 * 36e5, ...k.slice(1)])), 144e5), fullC = X.prepCoin(big), days = big.filter((_, i) => i % 6 === 5).map((k, i) => [i, k[4]]), fullS = X.prepStock(days); let seen = 0;
+for (let i = 400; i < big.length - 5; i += 37) { assert.deepEqual(X.prepCoin(big.slice(0, i + 1)).at(i), fullC.at(i)); seen++; } for (let i = 200; i < days.length - 2; i += 9) { assert.deepEqual(X.prepStock(days.slice(0, i + 1)).at(i), fullS.at(i)); seen++; }
+{ const a = E.newAccount(100, 0), f = { px: 100, vol: .05, pos: .9, volu: .3, ma50: .1, rsi: 60 }, m = { rank: { X: 1 }, healthy: true, sick: false, z80: 1, breadth: .5 }, g = X.coinPlan('X', f, m), p = E.openPos(a, 'X', g, 100, 0, { lev: 10, risk: g.risk, autoLev: true }); assert.ok(p.stop > p.liq, 'the stop must come before liquidation'); const t = E.checkExit(a, p, [0, 100, 100, 60, 65], 144e5); assert.equal(t.how, 'Stop loss'); assert.ok(Math.abs(t.pnl + g.risk) < .15, 'risk per trade wrong ' + t.pnl); }
+assert.equal(new Set(MARKETS.map(m => m.s)).size, MARKETS.length); console.log('OK Claude', seen, 'readings checked,', MARKETS.length, 'markets');

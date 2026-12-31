@@ -1,4 +1,5 @@
-// The default demo settings (all charts, 10x, 5% risk) on past prices.
-import { readFileSync, writeFileSync } from 'node:fs'; import { run } from './backtest.mjs';
-const d = x => Date.parse(x), A = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT'], j = JSON.parse(readFileSync('docs/backtest.json'));
-j.mine = ['ict', 'trend', 'all', 'swing'].map(st => { const [a, b] = [['2024-01-01', '2026-01-01'], ['2026-01-01', '2026-12-31']].map(([x, y]) => run(process.argv[2], A, ['15m', '1h', '4h', '1d'], st, d(x), d(y), { lev: 10, risk: 5 })); return { st, a: Math.round(a.end), b: Math.round(b.end), win: Math.round(b.win), n: b.n, dd: Math.round(b.dd) }; }); writeFileSync('docs/backtest.json', JSON.stringify(j)); console.log(j.mine);
+// What $100 became on past prices with the settings the demo uses. Usage: node tools/report2.mjs <folder with past prices>
+import { readFileSync, writeFileSync } from 'node:fs'; import { run } from './backtest.mjs'; import * as C from './claude_test.mjs';
+const d = x => Date.parse(x), dir = process.argv[2], A = ['BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT'], P = [['2024-01-01', '2026-01-01'], ['2026-01-01', '2026-12-31']], j = JSON.parse(readFileSync('docs/backtest.json')), W = C.world(dir), c = P.map(([x, y]) => C.report(C.run(W, d(x), d(y))));
+j.mine = [{ st: 'claude', a: Math.round(c[0].end), b: Math.round(c[1].end), win: Math.round(c[1].win * 100), n: c[1].n, dd: Math.round(Math.max(c[0].dd, c[1].dd) * 100) }, ...['swing', 'ict', 'all', 'trend'].map(st => { const [a, b] = P.map(([x, y]) => run(dir, A, ['15m', '1h', '4h', '1d'], st, d(x), d(y), { lev: 10, risk: 5, max: 5 })); return { st, a: Math.round(a.end), b: Math.round(b.end), win: Math.round(b.win), n: b.n, dd: Math.round(Math.max(a.dd, b.dd)) }; })];
+delete j.rows; delete j.hold; delete j.note; writeFileSync('docs/backtest.json', JSON.stringify(j)); console.table(j.mine);

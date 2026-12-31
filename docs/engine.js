@@ -69,7 +69,8 @@ export const STRATEGIES = {
   ict: { name: 'ICT + Smart Money', note: 'Waits for a liquidity sweep, a structure shift, then a return into a fair value gap or order block.' },
   trend: { name: 'Trend + Indicators', note: 'Trades pullbacks in the direction of the day and week charts using EMA, RSI and MACD.' },
   all: { name: 'Everything Combined', note: 'Needs the bigger charts, indicators, candles and smart money to agree.' },
-  swing: { name: 'Slow Trend Breakout', note: 'Buys a new 20-day high (or sells a new 20-day low), then follows the move with a moving stop. Few trades.' }
+  swing: { name: 'Slow Trend Breakout', note: 'Buys a new 20-day high (or sells a new 20-day low), then follows the move with a moving stop. Few trades.' },
+  claude: { name: 'Claude', note: 'Reads the mood of the whole market first. Then it runs four small plays: strong coins with rising volume, short dips in the strongest stocks, short dips in rising coins, and shorts on weak coins when the market is sick. It decides once a day.' }
 };
 
 export function ictSetup(P, i, o = {}) {
@@ -140,7 +141,8 @@ export const COST = { fee: .0005, slip: .0002, funding: .0001, maint: .005 }; //
 export function openPos(acc, sym, s, price, t, o) {
   const d = s.d, e = price * (1 + d * COST.slip), stopD = Math.abs(e - s.stop) / e; if (stopD <= 0 || (e - s.stop) * d <= 0) return null;
   const used = acc.pos.reduce((q, p) => q + p.margin, 0), free = acc.cash - used, eq = acc.cash;
-  const lev = o.lev, notional = Math.min(eq * o.risk / 100 / (stopD + 2 * COST.fee), Math.min(free * .95, eq * .5) * lev); if (notional < 5) return null;
+  // autoLev: use less than the chosen leverage when the stop is far away, so the stop always comes before liquidation
+  const lev = o.autoLev ? Math.max(1, Math.min(o.lev, Math.floor(1 / (stopD * 1.25 + .01)))) : o.lev, notional = Math.min(eq * o.risk / 100 / (stopD + 2 * COST.fee), Math.min(free * .95, eq * .5) * lev); if (notional < 5) return null;
   const liq = e * (1 - d * (1 / lev - COST.maint)), fee = notional * COST.fee;
   const p = { sym, d, entry: e, qty: notional / e, margin: notional / lev, lev, stop: s.stop, target: s.target ?? null, trail: s.trail || 0, best: e, liq, t, last: t, fees: fee, why: s.why, score: s.score };
   acc.cash -= fee; acc.pos.push(p); if (o.tf) p.tf = o.tf; return p;

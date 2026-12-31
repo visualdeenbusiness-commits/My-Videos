@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['bot/**', 'docs/engine.js', '.github/workflows/bot.yml']
+    paths: ['bot/**', 'docs/engine.js', 'docs/claude.js', 'docs/markets.js', '.github/workflows/bot.yml']
 permissions:
   contents: write
   issues: write
