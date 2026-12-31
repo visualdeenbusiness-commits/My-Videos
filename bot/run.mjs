@@ -1,7 +1,7 @@
 // The demo bot: read settings, watch open trades, look for new ones, save. Practice money only.
 // On GitHub it keeps going for about 50 minutes, looking every 5 minutes, and the next run takes over (LOOP_MIN). Without LOOP_MIN it looks once.
 import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync } from 'node:fs'; import { execFileSync } from 'node:child_process';
-import * as E from '../docs/engine.js'; import * as X from '../docs/claude.js'; import { MARKETS, M, HL, isHL, rows, hlRows, hlAsk } from '../docs/markets.js'; import { scan, order, advance, exits, sizes, CHARTS, CLASSIC, DAY } from './sim.mjs'; import * as Desk from './news.mjs';
+import * as E from '../docs/engine.js'; import * as X from '../docs/claude.js'; import { MARKETS, M, HL, isHL, rows, hlRows, hlAsk } from '../docs/markets.js'; import { scan, order, advance, daily, CHARTS, CLASSIC, DAY } from './sim.mjs'; import * as Desk from './news.mjs';
 const DIR = process.env.DATA_DIR || 'data', REPO = process.env.GITHUB_REPOSITORY, TOKEN = process.env.GITHUB_TOKEN, SHA = process.env.GITHUB_SHA, LOOP = +process.env.LOOP_MIN || 0, STEP = 3e5, MIN = 6e4;
 const ALL = MARKETS.map(m => m.s), KEYS = Object.keys(E.STRATEGIES), DEF = { on: true, balance: 100, lev: 10, risk: 1.5, news: 'hurt', tfs: CHARTS, strats: KEYS, syms: ALL };
 const num = (x, a, b, d) => Number.isFinite(+x) ? Math.min(b, Math.max(a, +x)) : d, pick = (x, all, d) => { const r = Array.isArray(x) ? all.filter(y => x.includes(y)) : []; return r.length ? r : d; };
@@ -12,13 +12,18 @@ const pool = async (list, n, f) => { const q = [...list]; await Promise.all(Arra
 const gh = (p, o = {}) => fetch(`https://api.github.com/repos/${REPO}${p}`, { ...o, headers: { Authorization: `Bearer ${TOKEN}`, Accept: 'application/vnd.github+json', ...o.headers }, signal: AbortSignal.timeout(15000) });
 
 let NOW = Date.now(), changed = true;
-const st = existsSync(`${DIR}/state.json`) ? JSON.parse(readFileSync(`${DIR}/state.json`)) : { v: 5, settings: DEF, accounts: {}, signals: [], started: NOW };
+const st = existsSync(`${DIR}/state.json`) ? JSON.parse(readFileSync(`${DIR}/state.json`)) : { v: 6, settings: DEF, accounts: {}, signals: [], started: NOW };
 st.settings = clean(st.settings); st.log ??= []; st.signals ??= [];
 const note = (m, kind = '', t = NOW) => { if (kind === 'look' && st.log[0]?.kind === 'look') st.log.shift(); else if (kind !== 'look') changed = true; st.log.unshift({ t, m, kind }); console.log(new Date(t).toISOString().slice(5, 16), m); };
 const fresh = () => { st.accounts = {}; st.signals = []; st.started = NOW; st.last = {}; delete st.cl; };
 upgrade();
 // The second race: smaller trades, no limit on open trades, and a News strategy. Everyone starts again.
-function upgrade() { if ((st.v || 1) >= 5) return; st.v = 5; st.settings = { ...DEF, on: st.settings.on }; fresh(); note('New race: all six strategies start again with $100. Trades are smaller now, so every signal can be taken, and a News strategy joins.', 'set'); }
+// Version 6: Claude got new rules (closer stops, 4-hour breakouts), so only its account starts again. The other five keep running.
+function upgrade() {
+  if ((st.v || 1) < 5) { st.settings = { ...DEF, on: st.settings.on }; fresh(); note('New race: all six strategies start again with $100. Trades are smaller now, so every signal can be taken, and a News strategy joins.', 'set'); }
+  else if (st.v < 6) { delete st.accounts.claude; delete st.cl; st.signals = st.signals.filter(x => x.k !== 'claude'); note(`Claude starts again from $${st.settings.balance} with better rules: closer stops, bigger rewards and breakouts on the 4-hour chart. The other five keep running.`, 'set'); }
+  st.v = 6;
+}
 
 // ---- Prices, kept in memory between looks ----
 const H = {}, WANT = { '5m': 1000, '15m': 700, '30m': 700, '1h': 700, '4h': 1000, '1d': 1000 };
@@ -46,14 +51,14 @@ async function look() {
   const S = st.settings; for (const k of S.strats) st.accounts[k] ??= E.newAccount(S.balance, NOW); const accs = Object.entries(st.accounts), held = new Set(accs.flatMap(([, a]) => a.pos.map(p => p.sym))), px = {}, ok = new Set(); st.last ??= {}; for (const s in st.last) if (!S.syms.includes(s)) delete st.last[s]; const stops = () => accs.map(([, a]) => a.pos.map(p => p.stop + ':' + p.hit)).join(), before = stops();
   await pool(new Set([...S.syms, ...held]), 12, async s => { try { await refresh(s); px[s] = H[s].px; ok.add(s); } catch (e) { st.errors.push(`${nm(s)}: ${e.message}`); } });
   // Every signal since the last look, in the order it came. A late look therefore gives the same trades as a punctual one.
-  const ev = [], strats = S.strats.filter(k => CLASSIC.includes(k)); for (const s of S.syms) if (ok.has(s)) { const from = Math.max(st.last[s] ?? NOW - STEP, NOW - 2 * DAY); ev.push(...scan(s, H[s]['1d'], Object.fromEntries(S.tfs.map(f => [f, H[s][f]])), from, NOW, strats)); st.last[s] = NOW; }
+  const ev = [], strats = S.strats.filter(k => CLASSIC.includes(k) || k === 'claude'); for (const s of S.syms) if (ok.has(s)) { const from = Math.max(st.last[s] ?? NOW - STEP, NOW - 2 * DAY); ev.push(...scan(s, H[s]['1d'], Object.fromEntries(S.tfs.map(f => [f, H[s][f]])), from, NOW, strats)); st.last[s] = NOW; }
   ev.sort(order); const need = {}; for (const [, a] of accs) for (const p of a.pos) need[p.sym] = Math.min(need[p.sym] ?? Infinity, p.last); for (const e of ev) need[e.s] = Math.min(need[e.s] ?? Infinity, e.t);
   const fine = {}; await pool(Object.keys(need), 12, async s => { try { fine[s] = await minutes(s, need[s]); } catch (e) { st.errors.push(`${nm(s)} minutes: ${e.message}`); } });
   const small = function* (s, a, b) { for (const x of fine[s] || []) if (x[0][0] >= a && x[1] <= b) yield x; }, notes = []; let opened = 0, skipped = 0;
   const closed = (k, t) => notes.push([t.close, `${E.STRATEGIES[k].name} closed ${nm(t.sym)}: ${t.how}${t.hit ? ` after target ${t.hit}` : ''}, ${money(t.pnl)}`, t.pnl >= 0 ? 'up' : 'dn']);
-  const signal = (k, s, f, g, t, res, price) => { if (res === 'Opened') { opened++; notes.push([t, `${E.STRATEGIES[k].name} opened a ${g.d > 0 ? 'long' : 'short'} on ${nm(s)} (${f})`, 'up']); return; } if (/Already in|Not a market|Enough trades/.test(res)) return; skipped++; if (!st.signals.some(x => x.k === k && x.s === s && x.d === g.d && t - x.t < DAY)) st.signals.unshift({ k, s, tf: f, d: g.d, t, entry: price, stop: g.stop, tg: g.tg || g.marks, why: g.why, ict: g.ict, news: g.news, res }); };
-  for (const [k, a] of accs) if (k !== 'claude') advance(a, ev.filter(e => e.k === k), NOW, S, small, (what, x, res) => what === 'close' ? closed(k, x) : signal(k, x.s, x.f, x.g, x.t, res, x.g.entry));
-  const cl = st.accounts.claude; if (cl) { exits(cl, NOW, small, (_, t) => closed('claude', t)); try { claude(cl, px, closed, signal); } catch (e) { st.errors.push("Claude's strategy: " + e.message); } }
+  const signal = (k, s, f, g, t, res, price) => { if (res === 'Opened') { opened++; notes.push([t, `${E.STRATEGIES[k].name} opened a ${g.d > 0 ? 'long' : 'short'} on ${nm(s)} (${f})`, 'up']); return; } if (/Already in|Not a market|Enough trades/.test(res)) return; skipped++; if (!st.signals.some(x => x.k === k && x.s === s && x.d === g.d && t - x.t < DAY)) st.signals.unshift({ k, s, tf: f, d: g.d, t, entry: price, stop: g.stop, tg: g.tg, why: g.why, ict: g.ict, news: g.news, play: g.play, res }); };
+  for (const [k, a] of accs) advance(a, ev.filter(e => e.k === k), NOW, S, small, (what, x, res) => what === 'close' ? closed(k, x) : signal(k, x.s, x.f, x.g, x.t, res, x.g.entry));
+  const cl = st.accounts.claude; if (cl) try { claude(cl, px, closed, signal); } catch (e) { st.errors.push("Claude's strategy: " + e.message); }
   if (Desk.react(st, H, NOW)) changed = true; Desk.watchMoves(st, H, [...S.syms].filter(s => ok.has(s)), NOW); if (Desk.act(st, px, NOW, { closed, signal, note, nm })) changed = true;
   if (stops() !== before) changed = true; for (const n of notes.sort((a, b) => a[0] - b[0])) note(n[1], n[2], n[0]);
   const n = Object.keys(px).length; if (!notes.length) note(S.on ? `Checked ${n} markets on ${S.tfs.length} charts. ${skipped ? 'Found a setup it could not take.' : 'No new setup.'}` : 'The bot is off, so no new trades.', 'look');
@@ -69,22 +74,22 @@ function trim(a) {
   const seen = new Set(); a.curve = a.curve.filter(([t], i) => { const age = NOW - t, k = age < DAY ? t : Math.floor(t / (age < 10 * DAY ? 36e5 : 108e5)); if (i && i < a.curve.length - 1 && seen.has(k)) return false; seen.add(k); return true; });
   a.trades.sort((x, y) => x.close - y.close); const L = a.trades.length; for (let i = 0; i < L - 60; i++) for (const q of ['why', 'mv', 'ict', 'news']) delete a.trades[i][q]; for (const t of a.trades) if (t.mv?.length > 14) { const n = t.mv.length; t.mv = t.mv.filter((_, i) => i === n - 1 || i % Math.ceil(n / 12) === 0); } if (L > 400) { a.past ??= { w: 0, l: 0 }; for (const t of a.trades.splice(0, L - 400)) t.pnl > 0 ? a.past.w++ : a.past.l++; } }
 
-// Claude's strategy: one careful decision a day, right after the daily candle closes. Its stops are watched on every look.
+// What Claude reads: every coin from its 4-hour candles, every stock from its weekday closes
+const PRE = JSON.parse(readFileSync(new URL('../docs/prehistory.json', import.meta.url))), weekday = t => { const w = new Date(t).getUTCDay(); return w > 0 && w < 6; };
+function readings(day) {
+  const F = {}, K = {}; for (const m of MARKETS) { const h = H[m.s]; if (!h?.px) continue;
+    if (m.g === 'coin') { const c = h['4h'] || []; if (c.length > 360 && NOW - c.at(-1)[0] < 3 * 144e5) F[m.t] = X.prepCoin(c).at(c.length - 1); }
+    else if (PRE[m.t]) { const live = (h['1d'] || []).slice(1).filter(k => weekday(k[0])), c = [...PRE[m.t].filter(k => k[0] < live[0]?.[0] / DAY), ...live.map(k => [k[0] / DAY, k[4]])], f = c.length > 200 ? X.prepStock(c).at(c.length - 1) : null; if (f && c.at(-1)[0] >= day - 4) K[m.t] = { ...f, day: c.at(-1)[0], low: Math.min(...live.slice(-X.PLAYS.dip.low).map(k => k[3])) }; } }
+  return { F, K };
+}
+// Claude's breakouts come with the other signals. Strong coins and stock dips are decided once a day, right after the daily candle closes.
 function claude(cl, px, closed, signal) {
-  const S = st.settings, day = Math.floor(NOW / DAY); if (st.cl?.day === day || !(cl.pos.length || (S.on && S.strats.includes('claude')))) return;
-  const F = {}, K = {}, pre = JSON.parse(readFileSync(new URL('../docs/prehistory.json', import.meta.url))), weekday = t => { const w = new Date(t).getUTCDay(); return w > 0 && w < 6; }, stocks = weekday((day - 1) * DAY);
-  for (const m of MARKETS) { const h = H[m.s]; if (!h || !px[m.s]) continue;
-    if (m.g === 'coin') { const c = h['4h'] || []; if (c.length > 360 && NOW - c.at(-1)[0] < 3 * 144e5) F[m.t] = X.prepCoin(c.map(k => [k[0], k[1], k[2], k[3], k[4], k[6]])).at(c.length - 1); }
-    else if (stocks && pre[m.t]) { const live = (h['1d'] || []).slice(1).filter(k => weekday(k[0])).map(k => [k[0] / DAY, k[4]]), c = [...pre[m.t].filter(k => k[0] < live[0]?.[0]), ...live]; if (c.at(-1)[0] === day - 1) K[m.t] = X.prepStock(c).at(c.length - 1); } }
-  const mood = X.mood(F), rk = X.stockRank(K), picks = []; if (!mood) throw new Error('not enough coin prices for the market mood');
-  for (const p of [...cl.pos]) { const m = M[p.sym]; if (!m || !px[p.sym]) continue; const why = m.g === 'coin' ? X.coinExit({ ...p, coin: m.t }, F[m.t], mood, NOW) : X.stockExit(K[m.t]); if (why) closed('claude', E.closePos(cl, p, px[p.sym], NOW, why)); }
-  const c = []; for (const m of MARKETS) { if (!S.syms.includes(m.s)) continue; const g = m.g === 'coin' ? X.coinPlan(m.t, F[m.t], mood) : X.stockPlan(m.t, K[m.t], rk); if (g) c.push([m, g]); }
-  for (const [m, g] of c.sort((a, b) => b[1].score - a[1].score)) { const s = m.s, base = (F[m.t] || K[m.t]).px, moved = (px[s] - base) * g.d / Math.abs(base - g.stop); let res = 'Opened'; if (cl.pos.some(p => p.sym === s)) continue;
-    g.stop += px[s] - base; g.marks = X.marks(g, px[s]);
-    if (!S.on || !S.strats.includes('claude')) res = 'Bot is off'; else if (moved > .5 || moved < -.7) res = 'Price already moved';
-    else { const p = E.openPos(cl, s, g, px[s], NOW, { ...sizes(cl, S, g.risk), tf: X.PLAYS[g.play].name }); if (p) p.play = g.play; else res = 'Not enough free balance'; }
-    signal('claude', s, X.PLAYS[g.play].name, g, NOW, res, px[s]); picks.push([s, g.play, g.d, res]); }
-  st.cl = { day, at: NOW, healthy: mood.healthy, sick: mood.sick, btc: +mood.z20.toFixed(2), rising: Math.round((mood.breadth + 1) * 50), coins: Object.keys(F).length, stocks: Object.keys(K).length, picks }; changed = true;
+  const S = st.settings, day = Math.floor(NOW / DAY), on = S.on && S.strats.includes('claude'), { F, K } = readings(day), first = st.cl?.day !== day && (cl.pos.length || on);
+  if (first) { const picks = [], fresh = Object.fromEntries(Object.entries(K).filter(([, f]) => f.day === day - 1)), r = daily(cl, { F, K: fresh, px }, NOW, { ...S, on }, (what, x, res) => { if (what === 'close') return closed('claude', x); signal('claude', x.s, x.f, x.g, x.t, res, x.g.entry); if (res !== 'Already in a trade') picks.push([x.s, x.g.play, x.g.d, res]); });
+    if (!r) throw new Error('not enough coin prices for the market mood'); st.cl = { day, at: NOW, ok: r.m.ok, btc: +r.m.z20.toFixed(2), rising: Math.round((r.m.breadth + 1) * 50), coins: Object.keys(F).length, stocks: Object.keys(K).length, picks }; changed = true; }
+  // Why there is no trade on each of the other markets, for the list in the app
+  const m = X.mood(F), rk = X.stockRank(K); st.why = {}; for (const s of S.syms) { const M1 = M[s], p = cl.pos.find(q => q.sym === s), h = H[s]; if (!M1 || !h?.px) continue; const c = h['4h'] || [], D = (h['1d'] || []).length > 15 ? E.dayRange(E.prepare(h['1d'], DAY), NOW) : NaN, [hi, lo] = c.length > 30 ? X.levels(c, c.length) : [0, 0];
+    st.why[s] = p ? 'In a trade' : X.waits({ coin: M1.g === 'coin', stock: M1.g === 'stock' && !/^(SPY|QQQ)$/.test(M1.t), range: D, f: M1.g === 'coin' ? F[M1.t] : K[M1.t], rank: M1.g === 'coin' ? m?.rank[M1.t] : rk[M1.t], ok: m?.ok, hi, lo }); }
 }
 
 // ---- Saving, and staying alive on GitHub ----

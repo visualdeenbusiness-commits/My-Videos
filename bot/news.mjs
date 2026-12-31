@@ -64,7 +64,7 @@ export function act(st, px, now, { closed, signal, note, nm }) {
   for (const j of [...(st.jumps || [])].sort((a, b) => leads(a) - leads(b) || a.t - b.t)) {
     if (j.n || now - j.t > HOUR) continue; const x = story(st, j, now); if (!x) continue; j.n = x.id; done++; let shut = 0, opened = 0; const pct = `${j.d > 0 ? 'up' : 'down'} ${Math.abs(j.r * 100).toFixed(1)}%`;
     if (moved(x, j)) note(`Big news: ${x.h}. ${nm(j.s)} went ${pct} in an hour.`, 'news');
-    for (const [k, a] of Object.entries(st.accounts)) if (S.news === 'all' || (k !== 'claude' && k !== 'news')) for (const p of [...a.pos]) if (px[p.sym] && p.t < j.t && touches(j, p.sym) && (S.news === 'all' || p.d !== j.d)) { const t = E.closePos(a, p, px[p.sym], now, 'Closed on news'); t.news = brief(x); closed(k, t); shut++; }
+    for (const [k, a] of Object.entries(st.accounts)) if (S.news === 'all' || k !== 'news') for (const p of [...a.pos]) if (px[p.sym] && p.t < j.t && touches(j, p.sym) && (S.news === 'all' || p.d !== j.d)) { const t = E.closePos(a, p, px[p.sym], now, 'Closed on news'); t.news = brief(x); closed(k, t); shut++; }
     if (acc && S.on && S.strats.includes('news') && px[j.s] && (group(j.s) === 'coin' || names(x, j.s)) && j.vol >= E.JUMP.vol && Math.log(px[j.s] / j.px) * j.d > -.3 * Math.abs(j.r)) {
       const g = E.jumpPlan(j, px[j.s]); if (g) { g.news = brief(x); g.why = [`${nm(j.s)} went ${pct} in an hour, ${j.z.toFixed(0)} times its usual move`, `Trading was ${j.vol.toFixed(0)} times heavier than normal`]; const f = N.TOPICS[x.topic], res = take(acc, { t: now, k: 'news', s: j.s, f, g }, S); if (res === 'Opened') { opened++; (x.sig ??= []).push([j.s, j.d]); } signal('news', j.s, f, g, now, res, px[j.s]); }
     }
