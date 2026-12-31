@@ -71,7 +71,7 @@ export const STRATEGIES = {
   all: { name: 'Everything Combined', note: 'Needs the bigger charts, indicators, candles and smart money to agree.' },
   swing: { name: 'Slow Trend Breakout', note: 'Buys a new 20-day high (or sells a new 20-day low). Its stop follows the price from the start.' },
   news: { name: 'News', note: 'Waits for big news and checks if the price really jumps. If it does, it goes with the move on the coin or stock in the news. If the price stays calm, it does nothing.' },
-  claude: { name: 'Claude', note: 'Reads the mood of the whole market first. Then it runs four small plays: strong coins with rising volume, short dips in the strongest stocks, short dips in rising coins, and shorts on weak coins when the market is sick. It decides once a day.' }
+  claude: { name: 'Claude', note: 'Three kinds of trades. Breakout: a calm coin leaves its range on the 4-hour chart while trading picks up. Strong coin: a big coin near its 20-day high. Stock dip: a sharp drop in one of the strongest stocks. The stop stays close and winners are left to run.' }
 };
 
 // Rules the strategies share. Each number was picked on 2024 and 2025 prices.
@@ -84,7 +84,7 @@ export const RULES = { calm: .045, wild: .06, small: .2, minMove: .014, minMargi
 export const USES = { ict: ['30m', '1h', '4h', '1d'], trend: ['5m', '15m', '30m', '1h', '4h', '1d'], all: ['30m', '1h', '4h', '1d'], swing: ['5m', '15m', '30m', '1h', '4h', '1d'] };
 const chartOf = ms => Object.keys(TF).find(f => TF[f] === ms);
 // How a trade is managed: arm = targets to reach before the stop starts to follow, trail = how many steps behind the best price it stays
-export const MANAGE = { ict: { arm: 1, trail: 1.5 }, trend: { arm: 1, trail: 1.5 }, all: { arm: 1, trail: 1.5 }, swing: { arm: 0, trail: 1 }, news: { arm: 1, trail: 1.5 } };
+export const MANAGE = { ict: { arm: 1, trail: 1.5 }, trend: { arm: 1, trail: 1.5 }, all: { arm: 1, trail: 1.5 }, swing: { arm: 0, trail: 1 }, news: { arm: 1, trail: 1.5 }, claude: { arm: 2, trail: 1.5 } };
 // A normal day's range as a share of the price, from the last FINISHED day at time t
 export function dayRange(day, t) { let a = 0, b = day.n - 1, r = -1; while (a <= b) { const m = (a + b) >> 1; if (day.c[m][T] + 864e5 <= t) { r = m; a = m + 1; } else b = m - 1; } return r < 14 ? Infinity : day.atr[r] / day.c[r][C]; }
 
@@ -180,7 +180,7 @@ export function openPos(acc, sym, s, price, t, o) {
   const d = s.d, e = price * (1 + d * COST.slip), r = Math.abs(e - s.stop), stopD = r / e; if (stopD <= 0 || (e - s.stop) * d <= 0) return null;
   const z = fit(acc.cash, acc.cash - acc.pos.reduce((q, p) => q + p.margin, 0), stopD, o); if (!z) return null;
   const fee = z.n * COST.fee, p = { sym, d, entry: e, qty: z.n / e, margin: z.m, lev: z.lev, stop: s.stop, s0: s.stop, r, tg: s.tg ? [1, 2, 3, 4].map(n => e + d * r * n) : s.marks || null, hit: 0, target: s.target ?? null, trail: s.trail ? s.trail * r : 0, arm: s.arm || 0, best: e, liq: e * (1 - d * (1 / z.lev - COST.maint)), t, last: t, fees: fee, why: s.why, score: s.score };
-  acc.cash -= fee; acc.pos.push(p); if (o.tf) p.tf = o.tf; if (s.ict) p.ict = s.ict; if (s.w) p.w = s.w; if (s.news) p.news = s.news; return p;
+  acc.cash -= fee; acc.pos.push(p); if (o.tf) p.tf = o.tf; if (s.ict) p.ict = s.ict; if (s.w) p.w = s.w; if (s.news) p.news = s.news; if (s.play) p.play = s.play; return p;
 }
 export function closePos(acc, p, price, t, how) {
   const px = how === 'Liquidated' || how === 'Take profit' ? price : price * (1 - p.d * COST.slip); let g = (px - p.entry) * p.qty * p.d;
@@ -190,7 +190,7 @@ export function closePos(acc, p, price, t, how) {
   acc.trades.push(tr); return tr;
 }
 // Moves the stop and keeps a short record of where it was, for the chart
-function moveStop(p, x, t) { p.stop = x; const m = p.mv ??= [], l = m.length ? m.at(-1)[1] : p.s0 ?? x; if (!m.length || Math.abs(x - l) >= (p.r || 0) * .25) { m.push([t, x]); if (m.length > 40) m.splice(1, 1); } }
+export function moveStop(p, x, t) { p.stop = x; const m = p.mv ??= [], l = m.length ? m.at(-1)[1] : p.s0 ?? x; if (!m.length || Math.abs(x - l) >= (p.r || 0) * .25) { m.push([t, x]); if (m.length > 40) m.splice(1, 1); } }
 // Checks one candle for an exit. If both stop and target were touched, the stop counts (the cautious choice).
 export function checkExit(acc, p, k, end) {
   const adverse = p.d > 0 ? k[L] : k[H], best = p.d > 0 ? k[H] : k[L], hit = x => (adverse - x) * p.d <= 0, gap = x => (k[O] - x) * p.d <= 0 ? k[O] : x; p.last = end;
