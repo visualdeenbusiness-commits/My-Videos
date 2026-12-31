@@ -12,7 +12,7 @@ export const PLAYS = {
   dip: { name: 'Coin dip', d: 1, risk: 2.25, k: 6.6, days: 7, why: 'Short pullback in a rising coin while Bitcoin’s long trend is up' },
   weak: { name: 'Weak drift', d: -1, risk: 1.5, k: 5, why: 'Weak coin in an unhealthy market, but not oversold yet' }
 };
-export const LIMITS = { maxPos: 12, heat: 45, topCoins: 10, topStocks: .8 };
+export const LIMITS = { topCoins: 10, topStocks: .8 };
 // Marks on the chart, one to four normal days' moves away. They show progress; these trades close by rule, because fixed targets and trailing stops did worse in every test.
 export const marks = (g, px) => [1, 2, 3, 4].map(n => px + g.d * n * Math.abs(px - g.stop) / PLAYS[g.play].k);
 

@@ -16,13 +16,16 @@ export function scan(s, day, charts, from, to, strats = CLASSIC) {
   }
   return out;
 }
-// Stocks: ICT lost there in both test years, and the others were not steady, so ICT stays out and the rest trade small
-export const weight = (k, s, g) => M[s]?.g !== 'stock' ? g.w : k === 'ict' ? 0 : E.RULES.small;
-// Why a signal was not taken, or 'Opened'
+// Stocks: ICT lost there in both test years, and the others were not steady, so ICT stays out and the rest trade small.
+// Sudden moves in gold and the euro lost in all three test years, so the News strategy leaves them alone.
+export const weight = (k, s, g) => { const x = M[s]?.g; if (k === 'news') return x === 'coin' ? 1 : /^(PAXG|EUR)/.test(s) ? 0 : E.RULES.small; return x !== 'stock' ? g.w : k === 'ict' ? 0 : E.RULES.small; };
+// How much of the account one trade may use
+export const sizes = (acc, o, risk) => ({ lev: o.lev, risk, autoLev: true, minM: acc.start * E.RULES.minMargin, maxM: E.RULES.maxMargin, room: E.RULES.room });
+// Why a signal was not taken, or 'Opened'. There is no limit on open trades: a strategy only skips a market where it already has one.
 export function take(acc, e, o) {
-  const w = (o.weight || weight)(e.k, e.s, e.g), R = E.RULES; if (!w) return 'Not a market for this strategy';
-  if (!o.on) return 'Bot is off'; if (acc.pos.some(p => p.sym === e.s)) return 'Already in a trade'; if (acc.pos.length >= R.maxOpen) return `${R.maxOpen} trades already open`; if (w < 1 && acc.pos.filter(p => p.w < 1).length >= R.maxSmall) return 'Enough small trades open';
-  return E.openPos(acc, e.s, { ...e.g, w }, e.g.entry, e.t, { lev: o.lev, risk: o.risk * w, autoLev: true, minM: acc.start * E.RULES.minMargin, maxM: E.RULES.maxMargin, tf: e.f }) ? 'Opened' : 'Not enough free balance';
+  const w = (o.weight || weight)(e.k, e.s, e.g); if (!w) return 'Not a market for this strategy';
+  if (!o.on) return 'Bot is off'; if (acc.pos.some(p => p.sym === e.s)) return 'Already in a trade'; if (e.k === 'news' && [...acc.pos, ...acc.trades.slice(-12)].filter(p => p.d === e.g.d && e.t - (p.t ?? p.open) < 36e5).length >= E.JUMP.crowd) return 'Enough trades on this news';
+  return E.openPos(acc, e.s, { ...e.g, w }, e.g.entry, e.t, { ...sizes(acc, o, o.risk * w), tf: e.f }) ? 'Opened' : 'Not enough free balance';
 }
 // small(s, from, to) lists the small candles of a market that finished by `to`, each as [candle, end time]
 export function exits(acc, to, small, on) { for (const p of [...acc.pos]) for (const [c, end] of small(p.sym, p.last, to)) { const x = E.checkExit(acc, p, c, end); if (x) { on('close', x); break; } } }

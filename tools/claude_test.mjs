@@ -1,6 +1,6 @@
 // Replays Claude's strategy on past prices with the same money rules as the live bot.
 import { readFileSync, readdirSync } from 'node:fs'; import { gunzipSync } from 'node:zlib'; import { pathToFileURL } from 'node:url';
-import * as E from '../docs/engine.js'; import * as X from '../docs/claude.js';
+import * as E from '../docs/engine.js'; import * as X from '../docs/claude.js'; import { sizes } from '../bot/sim.mjs';
 const H4 = 144e5, DAY = 864e5, load = p => JSON.parse(gunzipSync(readFileSync(p)));
 export const STOCKS = 'AAPL MSFT GOOGL AMZN META NVDA TSLA AMD NFLX AVGO INTC CSCO ORCL CRM ADBE QCOM TXN MU IBM JPM BAC GS V MA PYPL WMT COST HD NKE MCD SBUX KO PEP PG JNJ PFE MRK LLY UNH XOM CVX BA CAT GE F GM DIS T VZ COIN MSTR PLTR UBER SNAP BABA TSM SHOP HOOD SMCI ARM'.split(' ');
 export function world(dir, coins, stocks = STOCKS) {
@@ -10,8 +10,8 @@ export function world(dir, coins, stocks = STOCKS) {
   return W;
 }
 export function run(W, from, to, o = {}) {
-  const acc = E.newAccount(o.cash || 100, from), step = (o.every || 24) * 36e5, scale = o.scale || 1, L = { ...X.LIMITS, ...o.limits }, days = [], px = {}; let mood = null, last = 0;
-  const open = (sym, coin, g, price, t) => { if (o.skip?.includes(g.play) || acc.pos.length >= L.maxPos || acc.pos.some(p => p.sym === sym)) return; const heat = acc.pos.reduce((q, p) => q + Math.max(0, (p.entry - p.stop) * p.d) * p.qty, 0) / acc.cash * 100, risk = Math.min(g.risk * scale, L.heat * scale - heat); if (risk < g.risk * scale * .35) return; const p = E.openPos(acc, sym, g, price, t, { lev: o.lev || 10, risk, autoLev: true, minM: acc.start * E.RULES.minMargin }); if (p) { p.play = g.play; p.coin = coin; } };
+  const acc = E.newAccount(o.cash || 100, from), step = (o.every || 24) * 36e5, scale = o.scale || 1, days = [], px = {}; let mood = null, missed = 0;
+  const open = (sym, coin, g, price, t) => { if (o.skip?.includes(g.play) || acc.pos.some(p => p.sym === sym)) return; const p = E.openPos(acc, sym, g, price, t, sizes(acc, { lev: o.lev || 10 }, g.risk * scale)); if (p) { p.play = g.play; p.coin = coin; } else missed++; };
   const done = (p, r) => { r.play = p.play; };
   for (let t = Math.ceil(from / H4) * H4; t <= to; t += H4) {
     for (const p of [...acc.pos]) { const P = W.coin[p.coin] || W.stock[p.coin], i = P.ix.get(t); if (i === undefined) continue; const k = P.c[i]; if (k[0] < p.t) continue; px[p.sym] = k[4]; const r = E.checkExit(acc, p, k, t); if (r) done(p, r); }
@@ -29,12 +29,12 @@ export function run(W, from, to, o = {}) {
     for (const [s, g] of cands.sort((a, b) => b[1].score - a[1].score)) open(s, s, g, px[s], t);
     if (acc.cash < 5) break;
   }
-  for (const p of [...acc.pos]) done(p, E.closePos(acc, p, px[p.sym] ?? p.entry, to, 'End of test')); return { acc, days };
+  for (const p of [...acc.pos]) done(p, E.closePos(acc, p, px[p.sym] ?? p.entry, to, 'End of test')); return { acc, days, missed };
 }
 export function report(R, label = '') {
   const v = R.days.map(d => d[1]), r = v.slice(1).map((x, i) => Math.log(x / v[i])), m = r.reduce((a, b) => a + b, 0) / r.length, sd = Math.sqrt(r.reduce((a, b) => a + (b - m) ** 2, 0) / r.length), T = R.acc.trades; let pk = 0, dd = 0; for (const x of v) { pk = Math.max(pk, x); dd = Math.max(dd, 1 - x / pk); }
   const by = {}; for (const t of T) { const b = by[t.play] ??= { n: 0, w: 0, p: 0 }; b.n++; b.w += t.pnl > 0; b.p += t.pnl; } const yr = {}; for (const [t, e] of R.days) yr[new Date(t - 1).getUTCFullYear()] = e; let prev = R.acc.start; const ys = Object.entries(yr).map(([y, e]) => { const s = `${y}:${((e / prev - 1) * 100).toFixed(0)}%`; prev = e; return s; }).join(' ');
-  return { label, end: v.at(-1), dd, sharpe: m / sd * Math.sqrt(365), n: T.length, win: T.filter(t => t.pnl > 0).length / T.length, text: `${label.padEnd(26)} $${v.at(-1).toFixed(0).padStart(5)} dd${(dd * 100).toFixed(0).padStart(3)}% sharpe ${(m / sd * Math.sqrt(365)).toFixed(2)} n${T.length} win${(T.filter(t => t.pnl > 0).length / T.length * 100).toFixed(0)}% liq${T.filter(t => t.how === 'Liquidated').length} | ${ys} | ${Object.entries(by).map(([k, b]) => `${k} n${b.n} w${(b.w / b.n * 100).toFixed(0)}% $${b.p.toFixed(0)}`).join(', ')}` };
+  return { label, end: v.at(-1), dd, missed: R.missed, sharpe: m / sd * Math.sqrt(365), n: T.length, win: T.filter(t => t.pnl > 0).length / T.length, text: `${label.padEnd(26)} $${v.at(-1).toFixed(0).padStart(5)} dd${(dd * 100).toFixed(0).padStart(3)}% sharpe ${(m / sd * Math.sqrt(365)).toFixed(2)} n${T.length} win${(T.filter(t => t.pnl > 0).length / T.length * 100).toFixed(0)}% liq${T.filter(t => t.how === 'Liquidated').length} | ${ys} | ${Object.entries(by).map(([k, b]) => `${k} n${b.n} w${(b.w / b.n * 100).toFixed(0)}% $${b.p.toFixed(0)}`).join(', ')}` };
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const W = world(process.argv[2]), d = x => Date.parse(x), PR = [['18-20', '2018-06-01', '2021-01-01'], ['21-23', '2021-01-01', '2024-01-01'], ['24-25', '2024-01-01', '2026-01-01']];

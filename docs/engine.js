@@ -70,21 +70,21 @@ export const STRATEGIES = {
   trend: { name: 'Trend + Indicators', note: 'Trades pullbacks in the direction of the day and week charts using EMA, RSI and MACD.' },
   all: { name: 'Everything Combined', note: 'Needs the bigger charts, indicators, candles and smart money to agree.' },
   swing: { name: 'Slow Trend Breakout', note: 'Buys a new 20-day high (or sells a new 20-day low). Its stop follows the price from the start.' },
+  news: { name: 'News', note: 'Waits for big news and checks if the price really jumps. If it does, it goes with the move on the coin or stock in the news. If the price stays calm, it does nothing.' },
   claude: { name: 'Claude', note: 'Reads the mood of the whole market first. Then it runs four small plays: strong coins with rising volume, short dips in the strongest stocks, short dips in rising coins, and shorts on weak coins when the market is sick. It decides once a day.' }
 };
 
-// Rules the four chart strategies share. Each number was picked on 2024 and 2025 prices.
-//   calm     markets that move less than this in a normal day get the full amount; this is where the four made money
-//   wild     between calm and this the setups are weaker, so those trades get a small amount (`small` times the usual risk)
-//            and only `maxSmall` of them may be open at once; above it there is no trade, because all four lost there
+// Rules the strategies share. Each number was picked on 2024 and 2025 prices.
+//   calm     markets that move less than this in a normal day get the full risk; this is where the four chart strategies made money
+//   wild     between calm and this the setups are weaker, so those trades get a small part of the risk (`small`); above it there is no trade, because all four lost there
 //   minMove  the stop must be at least this far away, or fees eat the trade
-//   margin   the least and the most of the account one trade may use
-export const RULES = { calm: .045, wild: .06, small: .3, maxSmall: 3, minMove: .014, minMargin: .05, maxMargin: .2, maxOpen: 5 };
+//   margin   the least and the most of the account one trade may use. A single trade never takes more than a twelfth (`room`) of the free money, so the next signals find room too
+export const RULES = { calm: .045, wild: .06, small: .2, minMove: .014, minMargin: .02, maxMargin: .1, room: 12 };
 // The charts each strategy trades. ICT and Combined lost on the 5 and 15 minute charts in both test years.
 export const USES = { ict: ['30m', '1h', '4h', '1d'], trend: ['5m', '15m', '30m', '1h', '4h', '1d'], all: ['30m', '1h', '4h', '1d'], swing: ['5m', '15m', '30m', '1h', '4h', '1d'] };
 const chartOf = ms => Object.keys(TF).find(f => TF[f] === ms);
 // How a trade is managed: arm = targets to reach before the stop starts to follow, trail = how many steps behind the best price it stays
-export const MANAGE = { ict: { arm: 1, trail: 1.5 }, trend: { arm: 1, trail: 1.5 }, all: { arm: 1, trail: 1.5 }, swing: { arm: 0, trail: 1 } };
+export const MANAGE = { ict: { arm: 1, trail: 1.5 }, trend: { arm: 1, trail: 1.5 }, all: { arm: 1, trail: 1.5 }, swing: { arm: 0, trail: 1 }, news: { arm: 1, trail: 1.5 } };
 // A normal day's range as a share of the price, from the last FINISHED day at time t
 export function dayRange(day, t) { let a = 0, b = day.n - 1, r = -1; while (a <= b) { const m = (a + b) >> 1; if (day.c[m][T] + 864e5 <= t) { r = m; a = m + 1; } else b = m - 1; } return r < 14 ? Infinity : day.atr[r] / day.c[r][C]; }
 
@@ -150,27 +150,43 @@ export function signal(P, i, day, week, strat = 'ict', o = {}) {
   return plan({ d, entry: k[C], stop, risk, score: R.score, why, t: k[T] + P.tfMs, ...(ict && { ict }) });
 }
 
+// ---- Sudden moves, for the news ----
+// Within an hour the price went at least a third of a normal day's range and five times as far as its usual noise. One market can have one such move every four hours.
+// Following every such move lost money in the tests. The ones worth following had heavy trading too (`vol` times the normal), and only the first `crowd` markets of a wave.
+export const JUMP = { win: 12, z: 5, share: .35, rest: 48, look: 576, vol: 5, crowd: 5 };
+export function jumps(c, day, from, to, last = 0) { // c = finished 5-minute candles
+  const J = JUMP, n = c.length, out = [], S = new Float64Array(n); for (let i = 1; i < n; i++) S[i] = S[i - 1] + Math.log(c[i][C] / c[i - 1][C]) ** 2; const vol = (a, b) => { let s = 0; for (let q = a; q < b; q++) s += c[q][V]; return s / (b - a); };
+  for (let i = J.look + J.win; i < n; i++) {
+    const t = c[i][T] + 3e5, a = i - J.win; if (t <= from || t > to || t - last < J.rest * 3e5) continue; const r = Math.log(c[i][C] / c[a][C]), z = Math.abs(r) / Math.sqrt((S[a] - S[a - J.look]) / J.look * J.win); if (!(z >= J.z)) continue;
+    const range = dayRange(day, t); if (!(Math.abs(r) >= J.share * range)) continue; const u = vol(a + 1 - 288, a + 1); out.push({ t, d: Math.sign(r), r, z, range, px: c[i][C], vol: u > 0 ? vol(a + 1, i + 1) / u : 0 }); last = t;
+  } return out;
+}
+// The trade that goes with a sudden move: the stop is one normal day away. null when that is too close to pay for the fees.
+export const jumpPlan = (j, px) => j.range < RULES.minMove ? null : { d: j.d, entry: px, stop: px * (1 - j.d * j.range), risk: px * j.range, range: j.range, w: 1, ...MANAGE.news, tg: [1, 2, 3, 4].map(n => px * (1 + j.d * j.range * n)), t: j.t };
+
 // ---- Demo account ----
 export const COST = { fee: .0005, slip: .0002, funding: .0001, maint: .005 }; // per side, per side, per 8 hours, exchange maintenance margin
 // Size of one trade. The risk decides how big it is, the stop decides the leverage (so the stop always comes before liquidation),
-// and the margin stays between the smallest and largest allowed. Returns null when there is not enough free balance.
+// and the margin stays between the smallest and largest allowed. It gets smaller when many trades are open, so the next signal still finds money.
+// Returns null when there is not enough free balance.
 export function fit(eq, free, stopD, o) {
-  let lev = o.autoLev ? Math.max(1, Math.min(o.lev, Math.floor(1 / (stopD * 1.25 + .01)))) : o.lev, n = eq * o.risk / 100 / (stopD + 2 * COST.fee), m = n / lev;
-  const lo = o.minM || 0, hi = Math.min(Math.max(eq * (o.maxM || .5), lo), free * .95); if (hi <= 0 || hi < lo) return null;
-  if (m < lo) { lev = Math.max(1, Math.floor(n / lo)); m = Math.max(lo, n / lev); n = m * lev; }
-  if (m > hi) { m = hi; n = m * lev; } return n < 5 ? null : { n, m, lev };
+  const lev0 = o.autoLev ? Math.max(1, Math.min(o.lev, Math.floor(1 / (stopD * 1.25 + .01)))) : o.lev; let lev = lev0, n = eq * o.risk / 100 / (stopD + 2 * COST.fee), m = n / lev;
+  const lo = o.minM || 0, hi = Math.min(Math.max(eq * (o.maxM || .5), lo), free * .95), cap = o.room ? Math.min(hi, Math.max(lo, free / o.room)) : hi; if (hi <= 0 || hi < lo) return null;
+  if (m < lo) { lev = Math.max(1, Math.min(lev0, Math.ceil(n / lo - 1e-9))); m = lo; n = m * lev; }
+  if (m > cap) { m = cap; n = m * lev; }
+  if (n < 5) { lev = Math.max(1, Math.min(lev0, Math.ceil(5 / (lo || 5)))); m = Math.max(lo, 5 / lev); n = m * lev; } return m > hi ? null : { n, m, lev }; // the exchange takes nothing below $5
 }
 export function openPos(acc, sym, s, price, t, o) {
   const d = s.d, e = price * (1 + d * COST.slip), r = Math.abs(e - s.stop), stopD = r / e; if (stopD <= 0 || (e - s.stop) * d <= 0) return null;
   const z = fit(acc.cash, acc.cash - acc.pos.reduce((q, p) => q + p.margin, 0), stopD, o); if (!z) return null;
   const fee = z.n * COST.fee, p = { sym, d, entry: e, qty: z.n / e, margin: z.m, lev: z.lev, stop: s.stop, s0: s.stop, r, tg: s.tg ? [1, 2, 3, 4].map(n => e + d * r * n) : s.marks || null, hit: 0, target: s.target ?? null, trail: s.trail ? s.trail * r : 0, arm: s.arm || 0, best: e, liq: e * (1 - d * (1 / z.lev - COST.maint)), t, last: t, fees: fee, why: s.why, score: s.score };
-  acc.cash -= fee; acc.pos.push(p); if (o.tf) p.tf = o.tf; if (s.ict) p.ict = s.ict; if (s.w) p.w = s.w; return p;
+  acc.cash -= fee; acc.pos.push(p); if (o.tf) p.tf = o.tf; if (s.ict) p.ict = s.ict; if (s.w) p.w = s.w; if (s.news) p.news = s.news; return p;
 }
 export function closePos(acc, p, price, t, how) {
   const px = how === 'Liquidated' || how === 'Take profit' ? price : price * (1 - p.d * COST.slip); let g = (px - p.entry) * p.qty * p.d;
   const fee = p.qty * px * COST.fee, fund = p.qty * p.entry * COST.funding * (t - p.t) / 288e5; if (how === 'Liquidated') g = -p.margin; else acc.cash -= fee; acc.cash += g - fund;
   const cost = p.fees + fund + (how === 'Liquidated' ? 0 : fee), pnl = g - cost; acc.pos = acc.pos.filter(q => q !== p);
-  const tr = { sym: p.sym, d: p.d, entry: p.entry, exit: px, qty: p.qty, lev: p.lev, open: p.t, close: t, pnl, how, why: p.why, margin: p.margin, tf: p.tf, cost, stop: p.stop, liq: p.liq, best: p.best }; for (const k of ['s0', 'r', 'tg', 'hit', 'mv', 'ict', 'play', 'target', 'w']) if (p[k] != null) tr[k] = p[k];
+  const tr = { sym: p.sym, d: p.d, entry: p.entry, exit: px, qty: p.qty, lev: p.lev, open: p.t, close: t, pnl, how, why: p.why, margin: p.margin, tf: p.tf, cost, stop: p.stop, liq: p.liq, best: p.best }; for (const k of ['s0', 'r', 'tg', 'hit', 'mv', 'ict', 'play', 'target', 'w', 'news']) if (p[k] != null) tr[k] = p[k];
   acc.trades.push(tr); return tr;
 }
 // Moves the stop and keeps a short record of where it was, for the chart
