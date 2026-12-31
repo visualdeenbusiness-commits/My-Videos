@@ -1,0 +1,11 @@
+// Stock tokens, gold and newer coins on Binance: how long is their history and how clean is it? Runs on GitHub.
+import { writeFileSync, mkdirSync } from 'node:fs'; import { gzipSync } from 'node:zlib';
+mkdirSync('out', { recursive: true }); const log = [], sleep = ms => new Promise(s => setTimeout(s, ms)), B = 'https://data-api.binance.vision/api/v3';
+const get = async u => { for (let i = 0; i < 4; i++) { try { const r = await fetch(u, { signal: AbortSignal.timeout(20000) }); if (r.ok) return r.json(); if (r.status === 400) return null; } catch { } await sleep(1500 * (i + 1)); } return null; };
+const save = (n, rows) => { if (rows.length) writeFileSync(`out/${n}.json.gz`, gzipSync(JSON.stringify(rows))); log.push(`${n}: ${rows.length}${rows.length ? ', ' + new Date(rows[0][0]).toISOString().slice(0, 10) : ''}`); };
+async function kl(s, tf, from) { let t = from, rows = []; while (true) { await sleep(40); const k = await get(`${B}/klines?symbol=${s}&interval=${tf}&limit=1000&startTime=${Math.floor(t)}`); if (!k?.length) break; for (const c of k) if (c[6] < Date.now()) rows.push([c[0], +c[1], +c[2], +c[3], +c[4], Math.round(+c[7]), c[8]]); if (k.length < 1000) break; t = k.at(-1)[0] + 1; } return rows; }
+const ex = await get(`${B}/exchangeInfo?permissions=SPOT`), not = ['ARB', 'BNB', 'SHIB', 'CKB', 'YB', 'BB', 'CYB'], live = ex.symbols.filter(s => s.quoteAsset === 'USDT' && s.status === 'TRADING');
+const T = live.map(s => s.baseAsset).filter(b => b.endsWith('B') && !not.includes(b)); writeFileSync('out/tokens.json', JSON.stringify(live.filter(s => T.includes(s.baseAsset)).slice(0, 80).map(s => ({ b: s.baseAsset, tags: s.permissionSets, sess: s.tradingSession ?? null, all: Object.keys(s).length }))));
+const extra = 'XAUT PAXG HYPE PUMP STRK PENGU XPL ASTER WLFI S ETHFI ZRO VIRTUAL KAS QNT DASH GRAM MON EIGEN PYTH JTO RAY'.split(' ');
+const q = [...T, ...extra]; await Promise.all(Array.from({ length: 5 }, async () => { while (q.length) { const b = q.shift(), s = b + 'USDT'; save(`${b}_1d`, await kl(s, '1d', 1.5e12)); save(`${b}_4h`, await kl(s, '4h', 1.5e12)); save(`${b}_1h`, await kl(s, '1h', Date.parse('2023-10-01'))); if (T.includes(b) || b === 'PAXG') { save(`${b}_1m`, await kl(s, '1m', Date.now() - 6 * 864e5)); } } }));
+writeFileSync('out/log.txt', log.join('\n')); console.log(log.join('\n'));
