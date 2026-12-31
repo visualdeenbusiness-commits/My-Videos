@@ -13,6 +13,8 @@ export const PLAYS = {
   weak: { name: 'Weak drift', d: -1, risk: 1.5, k: 5, why: 'Weak coin in an unhealthy market, but not oversold yet' }
 };
 export const LIMITS = { maxPos: 12, heat: 45, topCoins: 10, topStocks: .8 };
+// Marks on the chart, one to four normal days' moves away. They show progress; these trades close by rule, because fixed targets and trailing stops did worse in every test.
+export const marks = (g, px) => [1, 2, 3, 4].map(n => px + g.d * n * Math.abs(px - g.stop) / PLAYS[g.play].k);
 
 // RSI(2) on closes spaced one day apart, ending at i
 export function rsi2(px, i, step) { let n = Math.min(40, Math.floor(i / step)), g = 0, l = 0, k = 0; for (let j = n; j > 0; j--) { const d = px[i - (j - 1) * step] - px[i - j * step], q = Math.min(++k, 2); g = (g * (q - 1) + Math.max(d, 0)) / q; l = (l * (q - 1) + Math.max(-d, 0)) / q; } return l === 0 ? (g === 0 ? 50 : 100) : 100 - 100 / (1 + g / l); }

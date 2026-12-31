@@ -1,6 +1,6 @@
 // Strategy engine. The app, the bot and the past-data test all use this one file,
 // so a signal means the same thing everywhere. Candles are [time, open, high, low, close, volume].
-export const TF = { '5m': 3e5, '15m': 9e5, '1h': 36e5, '4h': 144e5, '1d': 864e5, '1w': 6048e5 };
+export const TF = { '5m': 3e5, '15m': 9e5, '30m': 18e5, '1h': 36e5, '4h': 144e5, '1d': 864e5, '1w': 6048e5 };
 const T = 0, O = 1, H = 2, L = 3, C = 4, V = 5;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 
@@ -66,12 +66,27 @@ export function prepare(c, tfMs) {
 export function biasAt(P, t) { let a = 0, b = P.n - 1, r = -1; while (a <= b) { const m = (a + b) >> 1; if (P.c[m][T] + P.tfMs <= t) { r = m; a = m + 1; } else b = m - 1; } return r < 5 ? 0 : P.bias[r]; }
 
 export const STRATEGIES = {
-  ict: { name: 'ICT + Smart Money', note: 'Waits for a liquidity sweep, a structure shift, then a return into a fair value gap or order block.' },
+  ict: { name: 'ICT + Smart Money', note: 'Waits for a sweep of yesterday’s high or low, a change of structure, then a return into a fair value gap.' },
   trend: { name: 'Trend + Indicators', note: 'Trades pullbacks in the direction of the day and week charts using EMA, RSI and MACD.' },
   all: { name: 'Everything Combined', note: 'Needs the bigger charts, indicators, candles and smart money to agree.' },
-  swing: { name: 'Slow Trend Breakout', note: 'Buys a new 20-day high (or sells a new 20-day low), then follows the move with a moving stop. Few trades.' },
+  swing: { name: 'Slow Trend Breakout', note: 'Buys a new 20-day high (or sells a new 20-day low). Its stop follows the price from the start.' },
   claude: { name: 'Claude', note: 'Reads the mood of the whole market first. Then it runs four small plays: strong coins with rising volume, short dips in the strongest stocks, short dips in rising coins, and shorts on weak coins when the market is sick. It decides once a day.' }
 };
+
+// Rules the four chart strategies share. Each number was picked on 2024 and 2025 prices.
+//   calm     markets that move less than this in a normal day get the full amount; this is where the four made money
+//   wild     between calm and this the setups are weaker, so those trades get a small amount (`small` times the usual risk)
+//            and only `maxSmall` of them may be open at once; above it there is no trade, because all four lost there
+//   minMove  the stop must be at least this far away, or fees eat the trade
+//   margin   the least and the most of the account one trade may use
+export const RULES = { calm: .045, wild: .06, small: .3, maxSmall: 3, minMove: .014, minMargin: .05, maxMargin: .2, maxOpen: 5 };
+// The charts each strategy trades. ICT and Combined lost on the 5 and 15 minute charts in both test years.
+export const USES = { ict: ['30m', '1h', '4h', '1d'], trend: ['5m', '15m', '30m', '1h', '4h', '1d'], all: ['30m', '1h', '4h', '1d'], swing: ['5m', '15m', '30m', '1h', '4h', '1d'] };
+const chartOf = ms => Object.keys(TF).find(f => TF[f] === ms);
+// How a trade is managed: arm = targets to reach before the stop starts to follow, trail = how many steps behind the best price it stays
+export const MANAGE = { ict: { arm: 1, trail: 1.5 }, trend: { arm: 1, trail: 1.5 }, all: { arm: 1, trail: 1.5 }, swing: { arm: 0, trail: 1 } };
+// A normal day's range as a share of the price, from the last FINISHED day at time t
+export function dayRange(day, t) { let a = 0, b = day.n - 1, r = -1; while (a <= b) { const m = (a + b) >> 1; if (day.c[m][T] + 864e5 <= t) { r = m; a = m + 1; } else b = m - 1; } return r < 14 ? Infinity : day.atr[r] / day.c[r][C]; }
 
 export function ictSetup(P, i, o = {}) {
   const look = o.look || 24, k = P.c[i];
@@ -108,12 +123,11 @@ export function read(P, i, day, week) {
 
 // Turns a reading into an entry plan, or null when there is nothing to do.
 export function signal(P, i, day, week, strat = 'ict', o = {}) {
-  if (i < 210) return null;
-  const k = P.c[i], a = P.atr[i], rr = o.rr || 2; let d = 0, stop = 0, why = '', R = null;
+  if (i < 210 || !(o.uses || USES)[strat].includes(P.f ??= chartOf(P.tfMs))) return null; const range = dayRange(day, P.c[i][T] + P.tfMs); if (range > (o.wild ?? RULES.wild)) return null;
+  const k = P.c[i], a = P.atr[i], man = MANAGE[strat], plan = g => g.risk / g.entry < (o.minMove ?? RULES.minMove) ? null : { ...g, ...man, range, w: range > RULES.calm ? RULES.small : 1, tg: [1, 2, 3, 4].map(n => g.entry + g.d * g.risk * n) }; let d = 0, stop = 0, why = '', R = null, ict = null;
   if (strat === 'ict') {
-    const x = ictSetup(P, i, o); if (!x) return null; const bd = biasAt(day, k[T] + P.tfMs);
-    if (bd * x.d < (o.minBias ?? .3)) return null; if (o.kz && (!x.kz || x.kz === 'Asia')) return null;
-    d = x.d; stop = x.sweep.ext - d * a * .2;
+    const x = ictSetup(P, i, o); if (!x || x.shift.kind !== 'CHoCH' || x.zone.name !== 'fair value gap' || (P.tfMs < 864e5 && !x.sweep.name.startsWith('yes'))) return null;
+    d = x.d; stop = x.sweep.ext - d * a * .2; ict = { z: [x.zone.lo, x.zone.hi, P.c[x.zone.i][T]], s: [x.sweep.ext, P.c[x.sweep.i][T]], m: [x.shift.p, P.c[x.shift.i][T]] };
   } else if (strat === 'trend') {
     const t = k[T] + P.tfMs, bd = biasAt(day, t), bw = biasAt(week, t); d = Math.sign(bd); if (!d || bd * d < .6 || bw * d < (o.minWeek ?? 0)) return null;
     if ((P.e50[i] - P.e200[i]) * d <= 0) return null;
@@ -126,40 +140,51 @@ export function signal(P, i, day, week, strat = 'ict', o = {}) {
     const pc = P.c[i - 1][C]; if (k[C] > hh && pc <= hh) d = 1; else if (k[C] < ll && pc >= ll && !o.longOnly) d = -1; else return null;
     if (o.minBias != null && biasAt(day, t) * d < o.minBias) return null;
     const dist = day.atr[q] * (o.trail || 2); R = read(P, i, day, week);
-    return { d, entry: k[C], stop: k[C] - d * dist, target: null, trail: dist, risk: dist, score: R.score, t, why: [d > 0 ? `Broke above the ${N}-day high` : `Broke below the ${N}-day low`, ...R.parts.filter(p => p.s * d > 0 && /chart|EMA/.test(p.x)).slice(0, 3).map(p => p.x)] };
+    return plan({ d, entry: k[C], stop: k[C] - d * dist, risk: dist, score: R.score, t, why: [d > 0 ? `Broke above the ${N}-day high` : `Broke below the ${N}-day low`, ...R.parts.filter(p => p.s * d > 0 && /chart|EMA/.test(p.x)).slice(0, 3).map(p => p.x)] });
   } else {
     R = read(P, i, day, week); const th = o.th || 70; d = Math.sign(R.score); if (Math.abs(R.score) < th || Math.abs(read(P, i - 1, day, week).score) >= th) return null; stop = k[C] - d * a * 2;
   }
   R = R || read(P, i, day, week);
   const risk = Math.max(Math.abs(k[C] - stop), a * (o.minStop || 1)); if (risk > a * 5) return null; stop = k[C] - d * risk;
   why = R.parts.filter(p => p.s * d > 0 && !/mixed/.test(p.x)).sort((p, q) => Math.abs(q.s) - Math.abs(p.s)).slice(0, 4).map(p => p.x);
-  return { d, entry: k[C], stop, target: k[C] + d * risk * rr, risk, score: R.score, why, t: k[T] + P.tfMs };
+  return plan({ d, entry: k[C], stop, risk, score: R.score, why, t: k[T] + P.tfMs, ...(ict && { ict }) });
 }
 
 // ---- Demo account ----
 export const COST = { fee: .0005, slip: .0002, funding: .0001, maint: .005 }; // per side, per side, per 8 hours, exchange maintenance margin
+// Size of one trade. The risk decides how big it is, the stop decides the leverage (so the stop always comes before liquidation),
+// and the margin stays between the smallest and largest allowed. Returns null when there is not enough free balance.
+export function fit(eq, free, stopD, o) {
+  let lev = o.autoLev ? Math.max(1, Math.min(o.lev, Math.floor(1 / (stopD * 1.25 + .01)))) : o.lev, n = eq * o.risk / 100 / (stopD + 2 * COST.fee), m = n / lev;
+  const lo = o.minM || 0, hi = Math.min(Math.max(eq * (o.maxM || .5), lo), free * .95); if (hi <= 0 || hi < lo) return null;
+  if (m < lo) { lev = Math.max(1, Math.floor(n / lo)); m = Math.max(lo, n / lev); n = m * lev; }
+  if (m > hi) { m = hi; n = m * lev; } return n < 5 ? null : { n, m, lev };
+}
 export function openPos(acc, sym, s, price, t, o) {
-  const d = s.d, e = price * (1 + d * COST.slip), stopD = Math.abs(e - s.stop) / e; if (stopD <= 0 || (e - s.stop) * d <= 0) return null;
-  const used = acc.pos.reduce((q, p) => q + p.margin, 0), free = acc.cash - used, eq = acc.cash;
-  // autoLev: use less than the chosen leverage when the stop is far away, so the stop always comes before liquidation
-  const lev = o.autoLev ? Math.max(1, Math.min(o.lev, Math.floor(1 / (stopD * 1.25 + .01)))) : o.lev, notional = Math.min(eq * o.risk / 100 / (stopD + 2 * COST.fee), Math.min(free * .95, eq * .5) * lev); if (notional < 5) return null;
-  const liq = e * (1 - d * (1 / lev - COST.maint)), fee = notional * COST.fee;
-  const p = { sym, d, entry: e, qty: notional / e, margin: notional / lev, lev, stop: s.stop, target: s.target ?? null, trail: s.trail || 0, best: e, liq, t, last: t, fees: fee, why: s.why, score: s.score };
-  acc.cash -= fee; acc.pos.push(p); if (o.tf) p.tf = o.tf; return p;
+  const d = s.d, e = price * (1 + d * COST.slip), r = Math.abs(e - s.stop), stopD = r / e; if (stopD <= 0 || (e - s.stop) * d <= 0) return null;
+  const z = fit(acc.cash, acc.cash - acc.pos.reduce((q, p) => q + p.margin, 0), stopD, o); if (!z) return null;
+  const fee = z.n * COST.fee, p = { sym, d, entry: e, qty: z.n / e, margin: z.m, lev: z.lev, stop: s.stop, s0: s.stop, r, tg: s.tg ? [1, 2, 3, 4].map(n => e + d * r * n) : s.marks || null, hit: 0, target: s.target ?? null, trail: s.trail ? s.trail * r : 0, arm: s.arm || 0, best: e, liq: e * (1 - d * (1 / z.lev - COST.maint)), t, last: t, fees: fee, why: s.why, score: s.score };
+  acc.cash -= fee; acc.pos.push(p); if (o.tf) p.tf = o.tf; if (s.ict) p.ict = s.ict; if (s.w) p.w = s.w; return p;
 }
 export function closePos(acc, p, price, t, how) {
   const px = how === 'Liquidated' || how === 'Take profit' ? price : price * (1 - p.d * COST.slip); let g = (px - p.entry) * p.qty * p.d;
   const fee = p.qty * px * COST.fee, fund = p.qty * p.entry * COST.funding * (t - p.t) / 288e5; if (how === 'Liquidated') g = -p.margin; else acc.cash -= fee; acc.cash += g - fund;
-  const pnl = g - p.fees - fund - (how === 'Liquidated' ? 0 : fee); acc.pos = acc.pos.filter(q => q !== p); const tr = { sym: p.sym, d: p.d, entry: p.entry, exit: px, qty: p.qty, lev: p.lev, open: p.t, close: t, pnl, how, why: p.why, margin: p.margin, tf: p.tf }; acc.trades.push(tr); return tr;
+  const cost = p.fees + fund + (how === 'Liquidated' ? 0 : fee), pnl = g - cost; acc.pos = acc.pos.filter(q => q !== p);
+  const tr = { sym: p.sym, d: p.d, entry: p.entry, exit: px, qty: p.qty, lev: p.lev, open: p.t, close: t, pnl, how, why: p.why, margin: p.margin, tf: p.tf, cost, stop: p.stop, liq: p.liq, best: p.best }; for (const k of ['s0', 'r', 'tg', 'hit', 'mv', 'ict', 'play', 'target', 'w']) if (p[k] != null) tr[k] = p[k];
+  acc.trades.push(tr); return tr;
 }
+// Moves the stop and keeps a short record of where it was, for the chart
+function moveStop(p, x, t) { p.stop = x; const m = p.mv ??= [], l = m.length ? m.at(-1)[1] : p.s0 ?? x; if (!m.length || Math.abs(x - l) >= (p.r || 0) * .25) { m.push([t, x]); if (m.length > 40) m.splice(1, 1); } }
 // Checks one candle for an exit. If both stop and target were touched, the stop counts (the cautious choice).
 export function checkExit(acc, p, k, end) {
   const adverse = p.d > 0 ? k[L] : k[H], best = p.d > 0 ? k[H] : k[L], hit = x => (adverse - x) * p.d <= 0, gap = x => (k[O] - x) * p.d <= 0 ? k[O] : x; p.last = end;
   const liqFirst = (p.liq - p.stop) * p.d > 0;
   if (liqFirst && hit(p.liq)) return closePos(acc, p, p.liq, end, 'Liquidated');
-  if (hit(p.stop)) { const px = gap(p.stop); return (px - p.liq) * p.d <= 0 ? closePos(acc, p, p.liq, end, 'Liquidated') : closePos(acc, p, px, end, (p.stop - p.entry) * p.d > 0 ? 'Moving stop' : 'Stop loss'); }
+  if (hit(p.stop)) { const px = gap(p.stop); return (px - p.liq) * p.d <= 0 ? closePos(acc, p, p.liq, end, 'Liquidated') : closePos(acc, p, px, end, p.mv?.length || (p.stop - p.entry) * p.d > 0 ? 'Trailing stop' : 'Stop loss'); }
   if (p.target != null && (best - p.target) * p.d >= 0) return closePos(acc, p, p.target, end, 'Take profit');
-  if (p.trail) { if ((best - p.best) * p.d > 0) p.best = best; const ns = p.best - p.d * p.trail; if ((ns - p.stop) * p.d > 0) p.stop = ns; }
+  if ((best - p.best) * p.d > 0) p.best = best; if (p.tg) while (p.hit < p.tg.length && (best - p.tg[p.hit]) * p.d >= 0) p.hit++;
+  // After the first target the stop goes to the entry (plus fees) and then follows the price
+  if (p.trail && (p.hit || 0) >= (p.arm || 0)) { let ns = p.best - p.d * p.trail; const be = p.entry * (1 + p.d * .0015); if (p.arm && (be - ns) * p.d > 0) ns = be; if ((ns - p.stop) * p.d > 0) moveStop(p, ns, end); }
   return null;
 }
 export const newAccount = (cash, t) => ({ start: cash, cash, pos: [], trades: [], curve: [[t, cash]] });
