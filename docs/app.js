@@ -1,4 +1,4 @@
-import * as E from './engine.js?v=23'; import { MARKETS, M, GROUPS, HL, isHL, rows, hlRows, hlAsk } from './markets.js?v=23'; import { planned, watch, TOPICS } from './news.js?v=23';
+import * as E from './engine.js?v=24'; import { MARKETS, M, GROUPS, HL, isHL, rows, hlRows, hlAsk } from './markets.js?v=24'; import { planned, watch, TOPICS } from './news.js?v=24';
 const REPO = 'visualdeenbusiness-commits/My-Videos', RAW = `https://raw.githubusercontent.com/${REPO}/data/`;
 const SY = MARKETS.map(m => m.s), LIVE = SY.filter(s => !isHL(s)), TFS = Object.keys(E.TF), $ = s => document.querySelector(s), v = $('#v');
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -6,7 +6,7 @@ const tick = s => M[s]?.t || s.replace('USDT', ''), th = s => esc(tick(s)), full
 // More decimals for tiny prices, so Shiba and Pepe do not show as zero
 const dps = x => x >= 100 ? 2 : x >= 1 ? 3 : x >= .01 ? 5 : Math.min(12, 3 - Math.floor(Math.log10(x || 1)));
 const fp = x => x == null ? '–' : x >= 1000 ? x.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : x.toFixed(dps(x));
-const usd = x => (x < 0 ? '-' : '') + '$' + Math.abs(x).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), sg = x => { const r = Math.round(x * 100) / 100 || 0; return (r > 0 ? '+' : '') + r.toFixed(2) + '%'; }, cl = x => x >= 0 ? 'up' : 'dn', pl = x => `<span class="${cl(x)}">${x >= 0 ? '+' : ''}${usd(x)}</span>`, ut = x => `<span class="${cl(x)}">${x >= 0 ? '+' : '-'}${Math.abs(x).toFixed(2)} <small>USDT</small></span>`;
+const c2 = x => Math.round(x * 100) / 100 || 0, usd = v => { const x = c2(v); return (x < 0 ? '-' : '') + '$' + Math.abs(x).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }, sg = v => { const x = c2(v); return (x > 0 ? '+' : '') + x.toFixed(2) + '%'; }, cl = x => x >= 0 ? 'up' : 'dn', pl = v => { const x = c2(v); return `<span class="${cl(x)}">${x >= 0 ? '+' : ''}${usd(x)}</span>`; }, ut = v => { const x = c2(v); return `<span class="${cl(x)}">${x >= 0 ? '+' : '-'}${Math.abs(x).toFixed(2)} <small>USDT</small></span>`; };
 const when = t => new Date(t).toLocaleString('en-US', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true });
 const store = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, keep = (k, x) => { try { localStorage.setItem(k, JSON.stringify(x)); } catch { } };
 let toastT; const toast = m => { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2800); };
