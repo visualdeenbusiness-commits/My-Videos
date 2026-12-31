@@ -1,0 +1,20 @@
+name: Download 5-minute prices
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['tools/fetch_5m.mjs']
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: node tools/fetch_5m.mjs
+      - name: Save to the history5 branch
+        run: |
+          cd out && git init -q -b history5 && git add .
+          git -c user.name=bot -c user.email=bot@users.noreply.github.com commit -qm "5-minute prices"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" history5
