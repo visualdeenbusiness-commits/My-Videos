@@ -3,8 +3,8 @@
 //   Quick breakout  15-minute, 1 and 2 hours  a calm coin leaves its range while trading picks up
 // Both only go the way Bitcoin is leaning. A trade that is not winning after six hours is closed.
 // Candles are [time, open, high, low, close, volume, volume in dollars].
-import { RULES, MANAGE, dayRange } from './engine.js'; import { levels } from './claude.js';
-const H = 2, L = 3, C = 4, M5 = 3e5, H1 = 36e5, H4 = 144e5, DAYS20 = 120, money = k => k[6] ?? k[5];
+import { RULES, MANAGE, dayRange, lastAt, place, btcSide, withTrend, leans } from './engine.js'; import { levels } from './claude.js';
+const C = 4, M5 = 3e5, H1 = 36e5, H4 = 144e5, money = k => k[6] ?? k[5];
 export const JUMP = {
   wins: [[6, 5], [12, 4]], // at least 5 times the normal noise in 30 minutes, or 4 times in an hour
   market: 2,               // the average coin moved less than this at the same time
@@ -13,14 +13,8 @@ export const JUMP = {
   k: .75, soon: 6 * H1, till: 48 * H1, rest: 12 * H1 // stop in normal days, hours to start winning, last moment, pause before the same coin again
 };
 export const BREAK = { calm: { '15m': .035, '1h': .05, '2h': .06 }, look: 20, k: 2, soon: 6 * H1, w: .33 }; // w = part of the full risk
-// Last candle that had finished by time t (-1 when there is none)
-export const lastAt = (c, ms, t) => { let a = 0, b = c.length - 1, r = -1; while (a <= b) { const m = (a + b) >> 1; if (c[m][0] + ms <= t) { r = m; a = m + 1; } else b = m - 1; } return r; };
-// Where a price sits between the lowest (-1) and the highest (1) of the last n candles up to j
-export const place = (c, j, n, px) => { if (j + 1 < n) return NaN; let h = -Infinity, l = Infinity; for (let i = j - n + 1; i <= j; i++) { if (c[i][H] > h) h = c[i][H]; if (c[i][L] < l) l = c[i][L]; } return h > l ? (px - l) / (h - l) * 2 - 1 : 0; };
-// Bitcoin's side: its last finished 4-hour close in its own 20-day range
-export const btcSide = (b4, t) => { const j = lastAt(b4, H4, t); return j < 0 ? NaN : place(b4, j, DAYS20, b4[j][C]); };
-// Does a trade go with the coin's own 20-day side and with Bitcoin's?
-export const withTrend = (c4, b4, t, px, d) => place(c4, lastAt(c4, H4, t), DAYS20, px) * d > 0 && btcSide(b4, t) * d > 0;
+// The 20-day trend is shared by several strategies, so it lives in the engine
+export { lastAt, place, btcSide, withTrend, leans };
 
 // The noise of one normal 5-minute candle over the last days, and how big the last k candles were next to it
 const made = new WeakMap(); export function prepFast(c) {
