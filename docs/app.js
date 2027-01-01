@@ -1,4 +1,4 @@
-import * as E from './engine.js?v=25'; import { MARKETS, M, GROUPS, HL, isHL, rows, hlRows, hlAsk } from './markets.js?v=25'; import { planned, watch, TOPICS } from './news.js?v=25';
+import * as E from './engine.js?v=26'; import { MARKETS, M, GROUPS, HL, isHL, rows, hlRows, hlAsk } from './markets.js?v=26'; import { planned, watch, TOPICS } from './news.js?v=26';
 const REPO = 'visualdeenbusiness-commits/My-Videos', RAW = `https://raw.githubusercontent.com/${REPO}/data/`;
 const SY = MARKETS.map(m => m.s), LIVE = SY.filter(s => !isHL(s)), TFS = Object.keys(E.TF), $ = s => document.querySelector(s), v = $('#v');
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));

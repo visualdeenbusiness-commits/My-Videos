@@ -6,6 +6,8 @@ let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647,
 const c = series(26000, HOUR, .0125), mk = (a, ms) => [E.prepare(E.resample(a, ms), ms), E.prepare(E.resample(a, 864e5), 864e5), E.prepare(E.resample(a, 6048e5), 6048e5)], by = {}; let sig = 0;
 for (const ms of [HOUR, 4 * HOUR]) { const full = mk(c, ms), per = ms / HOUR, n = full[0].n, seen = {}; for (let i = 300; i < n - 50; i++) for (const st of CLASSIC) { const g = E.signal(full[0], i, full[1], full[2], st); if (g) { sig++; by[st] = (by[st] || 0) + 1; seen[st] = (seen[st] || 0) + 1; assert.ok(g.risk / g.entry >= E.RULES.minMove && g.range <= E.RULES.wild && g.tg.length === 4); } if ((g && seen[st] < 8) || i % 2989 === 0) assert.deepEqual(E.signal(...(m => [m[0], i, m[1], m[2]])(mk(c.slice(0, (i + 1) * per), ms)), st), g, `peeks ahead at ${i} ${st}`); } }
 console.log('OK', sig, 'signals checked', by); assert.equal(Object.keys(by).length, 4);
+// The chart page asks every strategy on every chart, also those without chart rules of their own
+{ const P = mk(c, HOUR); for (const st of Object.keys(E.STRATEGIES)) assert.doesNotThrow(() => E.signal(P[0], 1000, P[1], P[2], st), st); }
 // 2. Money: stop loss, liquidation, targets and the following stop, for longs and shorts
 const near = (a, b, t, m) => assert.ok(Math.abs(a - b) < t, `${m}: ${a} against ${b}`), o = { lev: 10, risk: 5, autoLev: true, minM: 5, maxM: .2 };
 for (const d of [1, -1]) {

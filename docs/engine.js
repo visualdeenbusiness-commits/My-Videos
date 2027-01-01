@@ -123,7 +123,7 @@ export function read(P, i, day, week) {
 
 // Turns a reading into an entry plan, or null when there is nothing to do.
 export function signal(P, i, day, week, strat = 'ict', o = {}) {
-  if (i < 210 || !(o.uses || USES)[strat].includes(P.f ??= chartOf(P.tfMs))) return null; const range = dayRange(day, P.c[i][T] + P.tfMs); if (range > (o.wild ?? RULES.wild)) return null;
+  if (i < 210 || !(o.uses || USES)[strat]?.includes(P.f ??= chartOf(P.tfMs))) return null; const range = dayRange(day, P.c[i][T] + P.tfMs); if (range > (o.wild ?? RULES.wild)) return null;
   const k = P.c[i], a = P.atr[i], man = MANAGE[strat], plan = g => g.risk / g.entry < (o.minMove ?? RULES.minMove) ? null : { ...g, ...man, range, w: range > RULES.calm ? RULES.small : 1, tg: [1, 2, 3, 4].map(n => g.entry + g.d * g.risk * n) }; let d = 0, stop = 0, why = '', R = null, ict = null;
   if (strat === 'ict') {
     const x = ictSetup(P, i, o); if (!x || x.shift.kind !== 'CHoCH' || x.zone.name !== 'fair value gap' || (P.tfMs < 864e5 && !x.sweep.name.startsWith('yes'))) return null;
