@@ -7,14 +7,14 @@ const rank = Object.fromEntries(CHARTS.map((f, i) => [f, i]));
 export const order = (a, b) => a.t - b.t || rank[b.f] - rank[a.f];
 
 // Every signal one market gave after `from` and up to `to`. charts = { '5m': finished candles, ... }
-// The Quick strategy also needs the 4-hour candles of Bitcoin (b4) and of this market (c4)
+// The trend check and the Quick strategy also need the 4-hour candles of Bitcoin (b4) and of this market (c4)
 export function scan(s, day, charts, from, to, strats = CLASSIC, b4 = null, c4 = charts['4h']) {
   const out = [], coin = M[s]?.g === 'coin', fast = coin && b4 && c4?.length > 200 && strats.includes('quick'); let D, W, q4;
   for (const f of CHARTS) {
     const c = charts[f], ms = E.TF[f]; if (!c || c.length < 212 || c.at(-1)[0] + ms <= from) continue;
     D ??= E.prepare(day, DAY); W ??= E.prepare(E.resample(day, WEEK), WEEK); const P = E.prepare(c, ms);
     const Q = f === X.PLAYS.brk.tf && strats.includes('claude') && coin ? X.prepCoin(c) : null, B = fast && f in K.BREAK.calm ? q4 ??= X.prepCoin(c4) : null;
-    for (let i = c.length - 1; i > 210 && c[i][0] + ms > from; i--) { const t = c[i][0] + ms; if (t <= to) for (const k of strats) { const g = k === 'quick' ? B && K.quickBreak(P, i, B, b4, D, f) : k === 'claude' ? Q && X.breakout(P, Q, i, E.dayRange(D, t)) : E.signal(P, i, D, W, k); if (g) out.push({ t, k, s, f, g }); } }
+    for (let i = c.length - 1; i > 210 && c[i][0] + ms > from; i--) { const t = c[i][0] + ms; if (t <= to) for (const k of strats) { const g = k === 'quick' ? B && K.quickBreak(P, i, B, b4, D, f) : k === 'claude' ? Q && X.breakout(P, Q, i, E.dayRange(D, t)) : E.signal(P, i, D, W, k); if (g && (!E.WITH.includes(k) || E.leans(coin, c4 || [], b4, t, g.entry, g.d))) out.push({ t, k, s, f, g }); } }
   }
   return out;
 }

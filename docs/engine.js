@@ -66,13 +66,13 @@ export function prepare(c, tfMs) {
 export function biasAt(P, t) { let a = 0, b = P.n - 1, r = -1; while (a <= b) { const m = (a + b) >> 1; if (P.c[m][T] + P.tfMs <= t) { r = m; a = m + 1; } else b = m - 1; } return r < 5 ? 0 : P.bias[r]; }
 
 export const STRATEGIES = {
-  ict: { name: 'ICT + Smart Money', note: 'Waits for a sweep of yesterday’s high or low, a change of structure, then a return into a fair value gap.' },
-  trend: { name: 'Trend + Indicators', note: 'Trades pullbacks in the direction of the day and week charts using EMA, RSI and MACD.' },
-  all: { name: 'Everything Combined', note: 'Needs the bigger charts, indicators, candles and smart money to agree.' },
-  swing: { name: 'Slow Trend Breakout', note: 'Buys a new 20-day high (or sells a new 20-day low). Its stop follows the price from the start.' },
-  news: { name: 'News', note: 'Waits for big news and checks if the price really jumps. If it does, it goes with the move on the coin or stock in the news. If the price stays calm, it does nothing.' },
-  quick: { name: 'Quick', note: 'Fast trades on the 5 minute to 2 hour charts. Jump: one of the most traded coins suddenly rises far more than in a normal hour, close to its 20-day high. Quick breakout: a calm coin leaves its range while trading picks up. Both only go the way Bitcoin is leaning. A trade that is not winning after 6 hours is closed, and winners keep running.' },
-  claude: { name: 'Claude', note: 'Three kinds of trades. Breakout: a calm coin leaves its range on the 4-hour chart while trading picks up. Strong coin: a big coin near its 20-day high. Stock dip: a sharp drop in one of the strongest stocks. The stop stays close and winners are left to run.' }
+  ict: { name: 'ICT + Smart Money', note: 'Waits for a sweep of yesterday’s high or low, a change of structure, then a return into a fair value gap. It only goes with the 20-day trend.', from: 'Michael J. Huddleston, known online as the Inner Circle Trader. These are his ideas, written as fixed rules.' },
+  trend: { name: 'Trend + Indicators', note: 'Trades pullbacks on the 4 hour and day charts, in the direction of the day and week charts, using EMA, RSI and MACD. It only goes with the 20-day trend.', from: 'Classic chart trading. RSI is from J. Welles Wilder, MACD from Gerald Appel.' },
+  all: { name: 'Everything Combined', note: 'Needs the bigger charts, indicators, candles and smart money to agree on the 4 hour or day chart.', from: 'A mix of the two above, made for this app.' },
+  swing: { name: 'Slow Trend Breakout', note: 'Buys a new 20-day high (or sells a new 20-day low) when Bitcoin leans the same way. Its stop follows the price from the start.', from: 'Richard Donchian’s 20-day breakout, which Richard Dennis later taught to his Turtle traders.' },
+  news: { name: 'News', note: 'Waits for big news and checks if the price really jumps. If it does, it goes with the move on the coin or stock in the news. If the price stays calm, it does nothing.', from: 'Your own idea, turned into rules.' },
+  quick: { name: 'Quick', note: 'Fast trades on the 5 minute to 2 hour charts. Jump: one of the most traded coins suddenly rises far more than in a normal hour, close to its 20-day high. Quick breakout: a calm coin leaves its range while trading picks up. Both only go the way Bitcoin is leaning. A trade that is not winning after 6 hours is closed, and winners keep running.', from: 'Made by Claude from tests on 112 coins since 2020. The idea behind it, buying sudden strength, is old and is called momentum.' },
+  claude: { name: 'Claude', note: 'Three kinds of trades. Breakout: a calm coin leaves its range on the 4-hour chart while trading picks up. Strong coin: a big coin near its 20-day high. Stock dip: a sharp drop in one of the strongest stocks. The stop stays close and winners are left to run.', from: 'Made by Claude from three known ideas: breakouts, momentum and buying dips in strong stocks.' }
 };
 
 // Rules the strategies share. Each number was picked on 2024 and 2025 prices.
@@ -82,11 +82,32 @@ export const STRATEGIES = {
 //   most     the most of the account one trade may use. A single trade never takes more than an eighth (`room`) of the free money, so the next signals find room too
 //   least    the smallest trade as a part of the account: 5% while more than half of the money is free, 2% after that, and 1% when less than a quarter is left. So no signal is missed
 export const RULES = { calm: .045, wild: .06, small: .2, minMove: .014, most: .15, room: 8, least: [[.5, .05], [.25, .02], [-9, .01]] };
-// The charts each strategy trades. ICT and Combined lost on the 5 and 15 minute charts in both test years.
-export const USES = { ict: ['30m', '1h', '4h', '1d'], trend: ['5m', '15m', '30m', '1h', '4h', '1d'], all: ['30m', '1h', '4h', '1d'], swing: ['5m', '15m', '30m', '1h', '4h', '1d'] };
+// The charts each strategy trades. ICT lost on the 5 and 15 minute charts. Trend and Combined earned nothing below the 4-hour chart in all the years from 2020 to 2026.
+export const USES = { ict: ['30m', '1h', '4h', '1d'], trend: ['4h', '1d'], all: ['4h', '1d'], swing: ['5m', '15m', '30m', '1h', '4h', '1d'] };
+// ---- The 20-day trend ----
+const H4 = 144e5, DAYS20 = 120;
+// Last candle that had finished by time t (-1 when there is none)
+export const lastAt = (c, ms, t) => { let a = 0, b = c.length - 1, r = -1; while (a <= b) { const m = (a + b) >> 1; if (c[m][T] + ms <= t) { r = m; a = m + 1; } else b = m - 1; } return r; };
+// Where a price sits between the lowest (-1) and the highest (1) of the last n candles up to j
+export const place = (c, j, n, px) => { if (j + 1 < n) return NaN; let h = -Infinity, l = Infinity; for (let i = j - n + 1; i <= j; i++) { if (c[i][H] > h) h = c[i][H]; if (c[i][L] < l) l = c[i][L]; } return h > l ? (px - l) / (h - l) * 2 - 1 : 0; };
+// Bitcoin's side: its last finished 4-hour close in its own 20-day range
+export const btcSide = (b4, t) => { const j = lastAt(b4, H4, t); return j < 0 ? NaN : place(b4, j, DAYS20, b4[j][C]); };
+// Does a trade go with the coin's own 20-day side and with Bitcoin's?
+export const withTrend = (c4, b4, t, px, d) => place(c4, lastAt(c4, H4, t), DAYS20, px) * d > 0 && btcSide(b4, t) * d > 0;
+// The same for any market: stocks, gold and the others only need their own side
+export const leans = (coin, c4, b4, t, px, d) => coin && b4 ? withTrend(c4, b4, t, px, d) : place(c4, lastAt(c4, H4, t), DAYS20, px) * d > 0;
+// Strategies that only go with the 20-day trend: the price must be in the trade's half of its own 20-day range, and for coins Bitcoin must be in the same half.
+// From 2020 to 2026 ICT made money with the trend and lost it against the trend. Combined was no better with this check, so it goes without.
+export const WITH = ['ict', 'trend', 'swing'];
 const chartOf = ms => Object.keys(TF).find(f => TF[f] === ms);
 // How a trade is managed: arm = targets to reach before the stop starts to follow, trail = how many steps behind the best price it stays
 export const MANAGE = { ict: { arm: 1, trail: 1.5 }, trend: { arm: 1, trail: 1.5 }, all: { arm: 1, trail: 1.5 }, swing: { arm: 0, trail: 1 }, news: { arm: 1, trail: 1.5 }, claude: { arm: 2, trail: 1.5 }, quick: { arm: 3, trail: 2 } };
+// How long trades lasted in the test of 2024 to 2026, in hours: half had ended after the first number, three in four after the second.
+// Trend and Combined still have numbers for small charts, for trades that were opened before those charts were dropped.
+export const HOLD = {
+  ict: { '30m': [20, 43], '1h': [30, 62], '4h': [109, 219], '1d': [544, 1268] }, trend: { '15m': [8, 19], '1h': [27, 80], '4h': [70, 168], '1d': [609, 1288] }, all: { '30m': [6, 13], '1h': [20, 48], '4h': [63, 143], '1d': [281, 549] },
+  swing: { '5m': [89, 197], '15m': [76, 151], '30m': [83, 161], '1h': [170, 336], '4h': [161, 289], any: [121, 257] }, news: { any: [42, 96] }, quick: { jump: [6, 48], '15m': [6, 42], '1h': [6, 33], '2h': [6, 49] }, claude: { '4h': [49, 112], '1d': [66, 144] }
+};
 // A normal day's range as a share of the price, from the last FINISHED day at time t
 export function dayRange(day, t) { let a = 0, b = day.n - 1, r = -1; while (a <= b) { const m = (a + b) >> 1; if (day.c[m][T] + 864e5 <= t) { r = m; a = m + 1; } else b = m - 1; } return r < 14 ? Infinity : day.atr[r] / day.c[r][C]; }
 

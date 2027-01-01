@@ -14,7 +14,7 @@ const pool = async (list, n, f) => { const q = [...list]; await Promise.all(Arra
 const gh = (p, o = {}) => fetch(`https://api.github.com/repos/${REPO}${p}`, { ...o, headers: { Authorization: `Bearer ${TOKEN}`, Accept: 'application/vnd.github+json', ...o.headers }, signal: AbortSignal.timeout(15000) });
 
 let NOW = Date.now(), changed = true;
-const st = existsSync(`${DIR}/state.json`) ? JSON.parse(readFileSync(`${DIR}/state.json`)) : { v: 7, settings: DEF, accounts: {}, signals: [], started: NOW };
+const st = existsSync(`${DIR}/state.json`) ? JSON.parse(readFileSync(`${DIR}/state.json`)) : { v: 8, settings: DEF, accounts: {}, signals: [], started: NOW };
 st.settings = clean(st.settings); st.log ??= []; st.signals ??= [];
 const note = (m, kind = '', t = NOW) => { if (kind === 'look' && st.log[0]?.kind === 'look') st.log.shift(); else if (kind !== 'look') changed = true; st.log.unshift({ t, m, kind }); console.log(new Date(t).toISOString().slice(5, 16), m); };
 const fresh = () => { st.accounts = {}; st.signals = []; st.started = NOW; st.last = {}; delete st.cl; };
@@ -22,11 +22,13 @@ upgrade();
 // The second race: smaller trades, no limit on open trades, and a News strategy. Everyone starts again.
 // Version 6: Claude got new rules (closer stops, 4-hour breakouts), so only its account starts again. The other five keep running.
 // Version 7: the Quick strategy joins, with 20 more coins and the 2-hour chart. Every running account goes on as it is.
+// Version 8: after a check on seven years of prices, ICT, Trend and Slow only go with the 20-day trend, and Trend and Combined leave the small charts. The accounts go on, and open trades keep their stops.
 function upgrade() {
   if ((st.v || 1) < 5) { st.settings = { ...DEF, on: st.settings.on }; fresh(); note('New race: all six strategies start again with $100. Trades are smaller now, so every signal can be taken, and a News strategy joins.', 'set'); }
   else if (st.v < 6) { delete st.accounts.claude; delete st.cl; st.signals = st.signals.filter(x => x.k !== 'claude'); note(`Claude starts again from $${st.settings.balance} with better rules: closer stops, bigger rewards and breakouts on the 4-hour chart. The other five keep running.`, 'set'); }
   if (st.v === 5 || st.v === 6) { const S = st.settings, add = (L, all) => all.filter(x => L.includes(x) || NEW7.has(x)); S.strats = add(S.strats, KEYS); S.tfs = add(S.tfs, CHARTS); S.syms = add(S.syms, ALL); note(`New: the Quick strategy joins with $${S.balance}, the bot watches ${S.syms.length} markets, and trades are bigger. The other strategies keep running.`, 'set'); }
-  st.v = 7;
+  if (st.v >= 5 && st.v < 8) note('Better rules: ICT, Trend and Slow now only go with the 20-day trend, and Trend and Combined only use the 4 hour and day charts. All accounts keep running.', 'set');
+  st.v = 8;
 }
 
 // ---- Prices, kept in memory between looks ----
@@ -56,6 +58,7 @@ async function look() {
   const quick = S.strats.includes('quick'), from = {}; await pool(new Set([...S.syms, ...held, ...(quick || S.strats.includes('news') ? ['BTCUSDT'] : [])]), 12, async s => { try { await refresh(s); px[s] = H[s].px; ok.add(s); } catch (e) { st.errors.push(`${nm(s)}: ${e.message}`); } });
   // Every signal since the last look, in the order it came. A late look therefore gives the same trades as a punctual one.
   const ev = [], b4 = ok.has('BTCUSDT') ? H.BTCUSDT['4h'] : null, strats = S.strats.filter(k => k !== 'news'); for (const s of S.syms) if (ok.has(s)) { from[s] = Math.max(st.last[s] ?? NOW - STEP, NOW - 2 * DAY); ev.push(...scan(s, H[s]['1d'], Object.fromEntries(S.tfs.map(f => [f, H[s][f]])), from[s], NOW, strats, b4, H[s]['4h'])); st.last[s] = NOW; }
+  if (b4) st.btc = +K.btcSide(b4, NOW).toFixed(2); // which way Bitcoin leans, for the app
   // Jumps need all coins side by side
   if (quick && b4 && S.tfs.includes('5m')) ev.push(...K.jumpSignals(S.syms.filter(s => ok.has(s) && M[s].g === 'coin' && H[s]['5m'].length > 600).map(s => ({ s, c5: H[s]['5m'], h1: H[s]['1h'], D: E.prepare(H[s]['1d'], DAY), from: from[s] })), b4, NOW, NOW));
   ev.sort(order); const need = {}; for (const [, a] of accs) for (const p of a.pos) need[p.sym] = Math.min(need[p.sym] ?? Infinity, p.last); for (const e of ev) need[e.s] = Math.min(need[e.s] ?? Infinity, e.t);
