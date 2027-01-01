@@ -59,13 +59,15 @@ export const touches = (j, s) => s === j.s || ((LEAD[group(j.s)] || []).includes
 // A sudden move with a matching headline: close the trades it hurts, then let the News strategy go with it. Tested on 269 sudden Bitcoin moves:
 // closing every trade would have cost three quarters of the profit, closing only the hurt ones about a tenth. The setting `news: 'all'` closes everything.
 // Sudden stock moves made nothing on average, so a stock is traded only on its own company's news, and small.
-export function act(st, px, now, { closed, signal, note, nm }) {
+export function act(st, px, now, { closed, signal, note, nm, side = () => true }) {
   const S = st.settings, acc = st.accounts.news; let done = 0;
   for (const j of [...(st.jumps || [])].sort((a, b) => leads(a) - leads(b) || a.t - b.t)) {
     if (j.n || now - j.t > HOUR) continue; const x = story(st, j, now); if (!x) continue; j.n = x.id; done++; let shut = 0, opened = 0; const pct = `${j.d > 0 ? 'up' : 'down'} ${Math.abs(j.r * 100).toFixed(1)}%`;
     if (moved(x, j)) note(`Big news: ${x.h}. ${nm(j.s)} went ${pct} in an hour.`, 'news');
     for (const [k, a] of Object.entries(st.accounts)) if (S.news === 'all' || k !== 'news') for (const p of [...a.pos]) if (px[p.sym] && p.t < j.t && touches(j, p.sym) && (S.news === 'all' || p.d !== j.d)) { const t = E.closePos(a, p, px[p.sym], now, 'Closed on news'); t.news = brief(x); closed(k, t); shut++; }
-    if (acc && S.on && S.strats.includes('news') && px[j.s] && (group(j.s) === 'coin' || names(x, j.s)) && j.vol >= E.JUMP.vol && Math.log(px[j.s] / j.px) * j.d > -.3 * Math.abs(j.r)) {
+    // A move against the 20-day side of the coin or of Bitcoin often turns back, so the News strategy leaves it alone
+    const against = group(j.s) === 'coin' && px[j.s] && !side(j.s, px[j.s], j.d); if (against && x.mv?.s === j.s) x.mv.a = 1;
+    if (acc && S.on && S.strats.includes('news') && px[j.s] && !against && (group(j.s) === 'coin' || names(x, j.s)) && j.vol >= E.JUMP.vol && Math.log(px[j.s] / j.px) * j.d > -.3 * Math.abs(j.r)) {
       const g = E.jumpPlan(j, px[j.s]); if (g) { g.news = brief(x); g.why = [`${nm(j.s)} went ${pct} in an hour, ${j.z.toFixed(0)} times its usual move`, `Trading was ${j.vol.toFixed(0)} times heavier than normal`]; const f = N.TOPICS[x.topic], res = take(acc, { t: now, k: 'news', s: j.s, f, g }, S); if (res === 'Opened') { opened++; (x.sig ??= []).push([j.s, j.d]); } signal('news', j.s, f, g, now, res, px[j.s]); }
     }
     if (shut) x.shut = (x.shut || 0) + shut; const old = st.alert, mine = old?.id === x.id; if (!old || mine || now - old.t > 6e5 || shut || opened) st.alert = { t: mine ? old.t : now, id: x.id, h: x.h, s: x.mv.s, r: x.mv.r, shut: x.shut || 0, sig: x.sig?.length || 0 };
