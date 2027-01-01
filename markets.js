@@ -35,7 +35,27 @@ ATOM Cosmos
 FIL Filecoin
 INJ Injective
 ONDO Ondo
-ALGO Algorand`, t => t + 'USDT'),
+ALGO Algorand
+STRK Starknet
+TRUMP Official Trump
+FET Fetch.ai
+XPL Plasma
+ASTER Aster
+ZRO LayerZero
+QNT Quant
+WLFI World Liberty Financial
+DASH Dash
+TIA Celestia
+PENGU Pudgy Penguins
+RENDER Render
+POL Polygon
+OP Optimism
+JST JUST
+ETHFI ether.fi
+APE ApeCoin
+ETC Ethereum Classic
+PENDLE Pendle
+CAKE PancakeSwap`, t => t + 'USDT'),
   ...list('stock', `NVDA Nvidia
 GOOGL Google
 AAPL Apple
